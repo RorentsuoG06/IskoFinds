@@ -3,6 +3,28 @@
     let productPage = 1;
     let productLoadSequence = 0;
     let productSearchTimer = null;
+    let activeProduct = null;
+    let selectedSellerRating = 0;
+
+    function transactionLabel(type) {
+        return {
+            Selling: "For Sale",
+            Trading: "For Trade",
+            Renting: "For Rent",
+            Borrowing: "Borrow / Lend"
+        }[type] || "For Sale";
+    }
+
+    function productPriceLabel(product) {
+        if (Number(product.price) > 0) {
+            return `₱${Number(product.price).toLocaleString()}`;
+        }
+        return product.transactionType === "Trading"
+            ? "Open to trade"
+            : product.transactionType === "Borrowing"
+                ? "Free to borrow"
+                : "Price on request";
+    }
 
     function createProductCard(product) {
         const column = document.createElement("div");
@@ -31,9 +53,13 @@
         title.className = "card-title";
         title.textContent = product.name;
 
+        const transaction = document.createElement("span");
+        transaction.className = "badge transaction-badge";
+        transaction.textContent = transactionLabel(product.transactionType);
+
         const price = document.createElement("p");
         price.className = "product-price";
-        price.textContent = `₱${Number(product.price).toLocaleString()}`;
+        price.textContent = productPriceLabel(product);
 
         const condition = document.createElement("p");
         condition.className = "small text-muted product-condition";
@@ -45,7 +71,7 @@
         button.dataset.productId = product.id;
         button.textContent = "View Details";
 
-        body.append(category, title, price, condition, button);
+        body.append(category, transaction, title, price, condition, button);
         card.append(image, body);
         column.append(card);
         return column;
@@ -78,6 +104,400 @@
         });
     }
 
+    function renderGallery(product) {
+        const image = document.getElementById("productImage");
+        const thumbnails = document.getElementById("productImageThumbnails");
+        if (!image) {
+            return;
+        }
+
+        const images = Array.isArray(product.images) && product.images.length
+            ? product.images
+            : [product.image || "images/no-image.jpg"];
+
+        function selectImage(path) {
+            image.onerror = function () {
+                image.onerror = null;
+                image.src = "images/no-image.jpg";
+            };
+            image.src = path || "images/no-image.jpg";
+            thumbnails?.querySelectorAll("[data-gallery-image]").forEach(function (button) {
+                button.classList.toggle("is-active", button.dataset.galleryImage === path);
+            });
+        }
+
+        selectImage(images[0]);
+        if (!thumbnails) {
+            return;
+        }
+        thumbnails.replaceChildren();
+        thumbnails.classList.toggle("d-none", images.length < 2);
+        images.forEach(function (path, index) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "product-gallery-thumb";
+            button.dataset.galleryImage = path;
+            button.setAttribute("aria-label", `View product photo ${index + 1}`);
+            const thumbnail = document.createElement("img");
+            thumbnail.src = path;
+            thumbnail.alt = "";
+            thumbnail.onerror = function () {
+                thumbnail.onerror = null;
+                thumbnail.src = "images/no-image.jpg";
+            };
+            button.append(thumbnail);
+            button.addEventListener("click", function () {
+                selectImage(path);
+            });
+            thumbnails.append(button);
+        });
+    }
+
+    function setFeatureStatus(element, message, isError = false) {
+        if (!element) {
+            return;
+        }
+        element.textContent = message;
+        element.classList.toggle("d-none", !message);
+        element.classList.toggle("text-danger", isError);
+        element.classList.toggle("text-muted", !isError);
+    }
+
+    async function requestFeatureJson(url, options) {
+        const response = await fetch(url, options);
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || "Unable to complete this request.");
+        }
+        return result;
+    }
+
+    function renderRatingSummary(result, product) {
+        const pill = document.getElementById("productSellerRating");
+        const meta = document.getElementById("sellerRatingMeta");
+        const reviewsList = document.getElementById("sellerReviewsList");
+        const ratingForm = document.getElementById("sellerRatingForm");
+        const ratingInput = document.getElementById("sellerReviewInput");
+        const average = result.averageRating;
+        const count = Number(result.totalRatings) || 0;
+
+        if (pill) {
+            pill.textContent = count
+                ? `★ ${Number(average).toFixed(1)} (${count})`
+                : "No ratings yet";
+        }
+        if (meta) {
+            meta.textContent = count ? `${count} community rating${count === 1 ? "" : "s"}` : "";
+        }
+        if (reviewsList) {
+            reviewsList.replaceChildren();
+            if (!result.reviews?.length) {
+                const empty = document.createElement("p");
+                empty.className = "small text-muted mb-0";
+                empty.textContent = "No seller reviews yet.";
+                reviewsList.append(empty);
+            } else {
+                result.reviews.forEach(function (review) {
+                    const row = document.createElement("article");
+                    row.className = "seller-review";
+                    const heading = document.createElement("div");
+                    heading.className = "d-flex justify-content-between gap-2";
+                    const author = document.createElement("strong");
+                    author.textContent = review.raterName;
+                    const stars = document.createElement("span");
+                    stars.className = "text-warning";
+                    stars.textContent = `${"★".repeat(Number(review.rating))}${"☆".repeat(5 - Number(review.rating))}`;
+                    heading.append(author, stars);
+                    const date = document.createElement("span");
+                    date.className = "small text-muted";
+                    date.textContent = review.createdAt;
+                    row.append(heading, date);
+                    if (review.reviewText) {
+                        const text = document.createElement("p");
+                        text.className = "small mb-0 mt-1";
+                        text.textContent = review.reviewText;
+                        row.append(text);
+                    }
+                    reviewsList.append(row);
+                });
+            }
+        }
+
+        if (ratingForm) {
+            const mayRate = ratingForm.dataset.authenticated === "true" &&
+                !product.isOwnListing && Boolean(product.listingId);
+            ratingForm.classList.toggle("d-none", !mayRate);
+            selectedSellerRating = Number(result.viewerRating?.rating) || 0;
+            if (ratingInput) {
+                ratingInput.value = result.viewerRating?.reviewText || "";
+            }
+            updateStarPicker();
+        }
+    }
+
+    function updateStarPicker() {
+        document.querySelectorAll("#sellerStarPicker [data-star]").forEach(function (button) {
+            const value = Number(button.dataset.star);
+            const selected = value <= selectedSellerRating;
+            button.setAttribute("aria-checked", value === selectedSellerRating ? "true" : "false");
+            button.querySelector("i").className = selected ? "bi bi-star-fill" : "bi bi-star";
+        });
+    }
+
+    async function loadSellerRatings(product) {
+        const status = document.getElementById("sellerRatingStatus");
+        const list = document.getElementById("sellerReviewsList");
+        if (!product.sellerId) {
+            return;
+        }
+        try {
+            const result = await requestFeatureJson(
+                `api/ratings.php?seller_user_id=${encodeURIComponent(product.sellerId)}`
+            );
+            if (activeProduct?.id === product.id) {
+                renderRatingSummary(result, product);
+            }
+        } catch (error) {
+            console.error("Seller ratings could not be loaded.", error);
+            if (activeProduct?.id === product.id) {
+                setFeatureStatus(status, error.message || "Unable to load seller ratings.", true);
+                if (list) {
+                    list.replaceChildren();
+                }
+            }
+        }
+    }
+
+    function createEmptyCommentsState() {
+        const empty = document.createElement("div");
+        empty.className = "listing-comments-empty";
+        const icon = document.createElement("i");
+        icon.className = "bi bi-chat-heart";
+        icon.setAttribute("aria-hidden", "true");
+        const title = document.createElement("strong");
+        title.textContent = "Start the conversation";
+        const description = document.createElement("span");
+        description.textContent = "Ask a question or share a helpful detail about this listing.";
+        empty.append(icon, title, description);
+        return empty;
+    }
+
+    function updateListingCommentCount() {
+        const list = document.getElementById("listingCommentsList");
+        const countLabel = document.getElementById("listingCommentCount");
+        if (!list || !countLabel) {
+            return;
+        }
+        const count = list.querySelectorAll(".listing-comment").length;
+        countLabel.textContent = `${count} ${count === 1 ? "post" : "posts"}`;
+    }
+
+    function renderComment(comment, container, isReply = false) {
+        const row = document.createElement("article");
+        row.className = `listing-comment${isReply ? " listing-comment--reply" : ""}`;
+        row.dataset.commentId = String(comment.commentId);
+        const avatar = document.createElement("span");
+        avatar.className = "listing-comment__avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = String(comment.authorName || "PUPMarket")
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part.charAt(0))
+            .join("")
+            .toUpperCase();
+
+        const content = document.createElement("div");
+        content.className = "listing-comment__content";
+        const heading = document.createElement("div");
+        heading.className = "listing-comment__header";
+        const authorDetails = document.createElement("div");
+        authorDetails.className = "listing-comment__author";
+        const author = document.createElement("strong");
+        author.textContent = comment.authorName;
+        authorDetails.append(author);
+        if (comment.isSeller) {
+            const sellerBadge = document.createElement("span");
+            sellerBadge.className = "listing-comment__seller";
+            sellerBadge.textContent = "Seller";
+            authorDetails.append(sellerBadge);
+        }
+        const date = document.createElement("span");
+        date.className = "listing-comment__date";
+        date.textContent = comment.createdAt;
+        heading.append(authorDetails, date);
+
+        const text = document.createElement("p");
+        text.className = "listing-comment__text";
+        text.textContent = comment.commentText;
+        content.append(heading, text);
+
+        const replies = document.createElement("div");
+        replies.className = "listing-comment__replies";
+        (comment.replies || []).forEach((reply) => renderComment(reply, replies, true));
+
+        const actions = document.createElement("div");
+        actions.className = "listing-comment__actions";
+        if (!isReply && comment.canReply) {
+            const replyButton = document.createElement("button");
+            replyButton.type = "button";
+            replyButton.className = "listing-comment__action";
+            const replyIcon = document.createElement("i");
+            replyIcon.className = "bi bi-reply";
+            replyIcon.setAttribute("aria-hidden", "true");
+            replyButton.append(replyIcon, document.createTextNode(" Reply"));
+            replyButton.setAttribute("aria-expanded", "false");
+            replyButton.addEventListener("click", function () {
+                const existingForm = replies.querySelector(".listing-reply-form");
+                if (existingForm) {
+                    existingForm.remove();
+                    replyButton.setAttribute("aria-expanded", "false");
+                    return;
+                }
+
+                const replyForm = document.createElement("form");
+                replyForm.className = "listing-reply-form mt-2";
+                replyForm.dataset.csrfToken =
+                    document.getElementById("listingCommentForm")?.dataset.csrfToken || "";
+                const replyInput = document.createElement("input");
+                replyInput.type = "text";
+                replyInput.className = "form-control form-control-sm";
+                replyInput.maxLength = 1000;
+                replyInput.placeholder = "Write a reply...";
+                replyInput.required = true;
+                const controls = document.createElement("div");
+                controls.className = "d-flex gap-2 mt-2";
+                const submit = document.createElement("button");
+                submit.type = "submit";
+                submit.className = "btn btn-sm btn-pup";
+                submit.textContent = "Post Reply";
+                const cancel = document.createElement("button");
+                cancel.type = "button";
+                cancel.className = "btn btn-sm btn-outline-secondary";
+                cancel.textContent = "Cancel";
+                cancel.addEventListener("click", function () {
+                    replyForm.remove();
+                    replyButton.setAttribute("aria-expanded", "false");
+                });
+                const status = document.createElement("span");
+                status.className = "small d-none";
+                status.setAttribute("role", "status");
+                controls.append(submit, cancel);
+                replyForm.append(replyInput, controls, status);
+                replyForm.addEventListener("submit", async function (event) {
+                    event.preventDefault();
+                    const commentText = replyInput.value.trim();
+                    if (!commentText || !activeProduct) {
+                        return;
+                    }
+                    submit.disabled = true;
+                    setFeatureStatus(status, "Posting your reply…");
+                    const formData = new FormData();
+                    formData.set("action", "reply");
+                    formData.set("listing_id", String(activeProduct.listingId));
+                    formData.set("parent_comment_id", String(comment.commentId));
+                    formData.set("comment_text", commentText);
+                    try {
+                        const result = await requestFeatureJson("api/comments.php", {
+                            method: "POST",
+                            headers: { "X-CSRF-Token": replyForm.dataset.csrfToken },
+                            body: formData
+                        });
+                        renderComment(result.reply, replies, true);
+                        replyForm.remove();
+                        replyButton.setAttribute("aria-expanded", "false");
+                        updateListingCommentCount();
+                    } catch (error) {
+                        console.error("Comment reply could not be posted.", error);
+                        setFeatureStatus(status, error.message || "Unable to post your reply.", true);
+                        submit.disabled = false;
+                    }
+                });
+                replies.append(replyForm);
+                replyButton.setAttribute("aria-expanded", "true");
+                replyInput.focus();
+            });
+            actions.append(replyButton);
+        }
+
+        if (comment.canDelete) {
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "listing-comment__action listing-comment__action--delete";
+            const deleteIcon = document.createElement("i");
+            deleteIcon.className = "bi bi-trash3";
+            deleteIcon.setAttribute("aria-hidden", "true");
+            remove.append(deleteIcon, document.createTextNode(" Delete"));
+            remove.addEventListener("click", async function () {
+                remove.disabled = true;
+                const formData = new FormData();
+                formData.set("action", "delete");
+                formData.set("comment_id", String(comment.commentId));
+                try {
+                    await requestFeatureJson("api/comments.php", {
+                        method: "POST",
+                        headers: { "X-CSRF-Token": document.getElementById("listingCommentForm")?.dataset.csrfToken || "" },
+                        body: formData
+                    });
+                    row.remove();
+                    if (container.id === "listingCommentsList" &&
+                        !container.querySelector(".listing-comment")) {
+                        container.append(createEmptyCommentsState());
+                    }
+                    updateListingCommentCount();
+                } catch (error) {
+                    console.error("Listing comment could not be deleted.", error);
+                    remove.disabled = false;
+                    window.alert(error.message || "Unable to delete this comment.");
+                }
+            });
+            actions.append(remove);
+        }
+        if (actions.childElementCount) {
+            content.append(actions);
+        }
+        content.append(replies);
+        row.append(avatar, content);
+        container.append(row);
+    }
+
+    async function loadListingComments(product) {
+        const list = document.getElementById("listingCommentsList");
+        if (!list || !product.listingId) {
+            return;
+        }
+        list.replaceChildren();
+        const loading = document.createElement("p");
+        loading.className = "small text-muted mb-0";
+        loading.textContent = "Loading comments…";
+        list.append(loading);
+
+        try {
+            const result = await requestFeatureJson(
+                `api/comments.php?listing_id=${encodeURIComponent(product.listingId)}`
+            );
+            if (activeProduct?.id !== product.id) {
+                return;
+            }
+            list.replaceChildren();
+            if (!result.comments.length) {
+                list.append(createEmptyCommentsState());
+            } else {
+                result.comments.forEach((comment) => renderComment(comment, list));
+            }
+            updateListingCommentCount();
+        } catch (error) {
+            console.error("Listing comments could not be loaded.", error);
+            if (activeProduct?.id === product.id) {
+                list.replaceChildren();
+                const message = document.createElement("p");
+                message.className = "small text-danger mb-0";
+                message.textContent = error.message || "Unable to load comments.";
+                list.append(message);
+            }
+        }
+    }
+
     function showProductById(id) {
         const product = products.find((item) => String(item.id) === String(id));
         if (!product) {
@@ -90,28 +510,42 @@
         const productCondition = document.getElementById("productCondition");
         const productDescription = document.getElementById("productDescription");
         const productSeller = document.getElementById("productSeller");
-        const image = document.getElementById("productImage");
         const modalElement = document.getElementById("productModal");
         const contactSellerButton = document.getElementById("contactSellerBtn");
         const reportListingButton = document.getElementById("reportListingBtn");
         const sellerChatStatus = document.getElementById("sellerChatStatus");
 
         if (!productName || !productPrice || !productCategory || !productCondition ||
-            !productDescription || !productSeller || !image || !modalElement) {
+            !productDescription || !productSeller || !modalElement) {
             return;
         }
 
+        activeProduct = product;
         productName.textContent = product.name;
-        productPrice.textContent = `₱${Number(product.price).toLocaleString()}`;
+        productPrice.textContent = productPriceLabel(product);
         productCategory.textContent = product.category;
         productCondition.textContent = product.condition;
         productDescription.textContent = product.description;
         productSeller.textContent = product.seller;
-        image.src = product.image || "images/no-image.jpg";
-        image.onerror = function () {
-            image.onerror = null;
-            image.src = "images/no-image.jpg";
-        };
+        renderGallery(product);
+        const transactionBadge = document.getElementById("productTransactionBadge");
+        if (transactionBadge) {
+            transactionBadge.textContent = transactionLabel(product.transactionType);
+        }
+        const ratingForm = document.getElementById("sellerRatingForm");
+        if (ratingForm) {
+            ratingForm.dataset.authenticated = document.getElementById("contactSellerBtn")?.dataset.authenticated || "false";
+        }
+        const ratingStatus = document.getElementById("sellerRatingStatus");
+        setFeatureStatus(ratingStatus, "");
+        setFeatureStatus(document.getElementById("listingCommentStatus"), "");
+        const commentForm = document.getElementById("listingCommentForm");
+        if (commentForm) {
+            commentForm.dataset.listingId = String(product.listingId || "");
+            commentForm.reset();
+        }
+        loadSellerRatings(product);
+        loadListingComments(product);
 
         if (contactSellerButton) {
             const isAuthenticated = contactSellerButton.dataset.authenticated === "true";
@@ -151,12 +585,23 @@
                 : "";
         }
 
+        const modalBody = modalElement.querySelector(".modal-body");
+        if (modalBody) {
+            modalBody.scrollTop = 0;
+            if (!modalElement.dataset.resetScrollOnShow) {
+                modalElement.addEventListener("shown.bs.modal", function () {
+                    this.querySelector(".modal-body").scrollTop = 0;
+                });
+                modalElement.dataset.resetScrollOnShow = "true";
+            }
+        }
         bootstrap.Modal.getOrCreateInstance(modalElement).show();
     }
 
     async function loadProducts(page = 1) {
         const searchInput = document.getElementById("searchInput");
         const categoryFilter = document.getElementById("categoryFilter");
+        const transactionFilter = document.getElementById("transactionFilter");
         const sortFilter = document.getElementById("sortFilter");
         const productContainer = document.getElementById("productContainer");
         const featuredContainer = document.getElementById("featuredProducts");
@@ -173,12 +618,16 @@
         });
         const search = searchInput?.value.trim() || "";
         const category = categoryFilter?.value || "all";
+        const transactionType = transactionFilter?.value || "all";
         const sort = sortFilter?.value || "default";
         if (search) {
             params.set("q", search);
         }
         if (category !== "all") {
             params.set("category", category);
+        }
+        if (transactionType !== "all") {
+            params.set("transaction_type", transactionType);
         }
         if (sort !== "default") {
             params.set("sort", sort);
@@ -252,6 +701,7 @@
 
         const searchInput = document.getElementById("searchInput");
         const categoryFilter = document.getElementById("categoryFilter");
+        const transactionFilter = document.getElementById("transactionFilter");
         const sortFilter = document.getElementById("sortFilter");
 
         searchInput?.addEventListener("input", function () {
@@ -259,6 +709,7 @@
             productSearchTimer = window.setTimeout(() => loadProducts(1), 250);
         });
         categoryFilter?.addEventListener("change", () => loadProducts(1));
+        transactionFilter?.addEventListener("change", () => loadProducts(1));
         sortFilter?.addEventListener("change", () => loadProducts(1));
         document.getElementById("productsPrevious")?.addEventListener("click", function () {
             if (productPage > 1) {
@@ -272,6 +723,10 @@
         const category = new URLSearchParams(window.location.search).get("category");
         if (category && categoryFilter) {
             categoryFilter.value = category;
+        }
+        const transactionType = new URLSearchParams(window.location.search).get("transaction_type");
+        if (transactionType && transactionFilter) {
+            transactionFilter.value = transactionType;
         }
 
         document.addEventListener("click", function (event) {
@@ -298,6 +753,89 @@
             window.location.href = `chats.php?product=${encodeURIComponent(listingId)}`;
         });
 
+        document.querySelectorAll("#sellerStarPicker [data-star]").forEach(function (button) {
+            button.addEventListener("click", function () {
+                selectedSellerRating = Number(button.dataset.star);
+                updateStarPicker();
+            });
+        });
+
+        document.getElementById("sellerRatingForm")?.addEventListener("submit", async function (event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const status = document.getElementById("sellerRatingStatus");
+            if (!activeProduct || selectedSellerRating < 1) {
+                setFeatureStatus(status, "Choose a star rating before saving.", true);
+                return;
+            }
+
+            const submitButton = form.querySelector('button[type="submit"]');
+            submitButton.disabled = true;
+            setFeatureStatus(status, "Saving your rating…");
+            const formData = new FormData();
+            formData.set("seller_user_id", String(activeProduct.sellerId));
+            formData.set("listing_id", String(activeProduct.listingId));
+            formData.set("rating", String(selectedSellerRating));
+            formData.set("review_text", document.getElementById("sellerReviewInput")?.value.trim() || "");
+
+            try {
+                const result = await requestFeatureJson("api/ratings.php", {
+                    method: "POST",
+                    headers: { "X-CSRF-Token": form.dataset.csrfToken || "" },
+                    body: formData
+                });
+                renderRatingSummary(result, activeProduct);
+                setFeatureStatus(status, result.message || "Rating saved.");
+                const updated = products.find((item) => item.id === activeProduct.id);
+                if (updated) {
+                    updated.sellerRatingAvg = result.averageRating;
+                    updated.sellerRatingCount = result.totalRatings;
+                }
+            } catch (error) {
+                console.error("Seller rating could not be saved.", error);
+                setFeatureStatus(status, error.message || "Unable to save your rating.", true);
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+
+        document.getElementById("listingCommentForm")?.addEventListener("submit", async function (event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const input = document.getElementById("listingCommentInput");
+            const list = document.getElementById("listingCommentsList");
+            const status = document.getElementById("listingCommentStatus");
+            if (!activeProduct || !input || !list || !input.value.trim()) {
+                return;
+            }
+
+            const submitButton = form.querySelector('button[type="submit"]');
+            submitButton.disabled = true;
+            setFeatureStatus(status, "Posting your comment…");
+            const formData = new FormData();
+            formData.set("listing_id", String(activeProduct.listingId));
+            formData.set("comment_text", input.value.trim());
+
+            try {
+                const result = await requestFeatureJson("api/comments.php", {
+                    method: "POST",
+                    headers: { "X-CSRF-Token": form.dataset.csrfToken || "" },
+                    body: formData
+                });
+                const emptyMessage = list.querySelector(".listing-comments-empty");
+                emptyMessage?.remove();
+                renderComment(result.comment, list);
+                updateListingCommentCount();
+                input.value = "";
+                setFeatureStatus(status, "Comment posted.");
+            } catch (error) {
+                console.error("Listing comment could not be posted.", error);
+                setFeatureStatus(status, error.message || "Unable to post your comment.", true);
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+
         loadProducts(1);
     }
 
@@ -312,6 +850,24 @@
         const status = document.getElementById("itemSubmitStatus");
         const modalElement = document.getElementById("postItemModal");
         const form = document.getElementById("postItemForm");
+        const transactionTypeInput = document.getElementById("itemTransactionType");
+        const priceInput = document.getElementById("itemPrice");
+        const priceLabel = document.getElementById("itemPriceLabel");
+        const priceHint = document.getElementById("itemPriceHint");
+        const photoCount = document.getElementById("itemPhotoCount");
+        const thumbnails = document.getElementById("imageThumbnailsPreview");
+        let previewUrls = [];
+
+        function updatePriceRequirement() {
+            const optionalPrice = ["Trading", "Borrowing"].includes(transactionTypeInput?.value);
+            if (priceInput) {
+                priceInput.required = !optionalPrice;
+                priceInput.min = optionalPrice ? "0" : "0.01";
+                priceInput.placeholder = optionalPrice ? "Optional" : "0.00";
+            }
+            priceLabel?.classList.toggle("text-muted", optionalPrice);
+            priceHint?.classList.toggle("d-none", !optionalPrice);
+        }
 
         function setItemStatus(message, variant) {
             if (!status) {
@@ -327,52 +883,71 @@
         }
 
         function resetPreview() {
+            previewUrls.forEach((url) => URL.revokeObjectURL(url));
+            previewUrls = [];
             if (preview) {
                 preview.src = "";
             }
             previewContainer?.classList.add("d-none");
             dropPlaceholder?.classList.remove("d-none");
+            thumbnails?.replaceChildren();
+            thumbnails?.classList.add("d-none");
+            if (photoCount) {
+                photoCount.textContent = "0 / 5";
+            }
         }
 
-        function showImagePreview(file) {
-            if (!file) {
+        function showImagePreviews(files) {
+            const selectedFiles = Array.from(files || []);
+            if (!selectedFiles.length) {
                 resetPreview();
                 return;
             }
 
-            if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-                setItemStatus("Please choose a JPG, PNG, or WEBP image.", "danger");
-                if (imageInput) {
-                    imageInput.value = "";
-                }
+            if (selectedFiles.length > 5) {
+                setItemStatus("Choose up to 5 photos.", "danger");
+                imageInput.value = "";
                 resetPreview();
                 return;
             }
 
-            if (file.size > 2 * 1024 * 1024) {
-                setItemStatus("Please choose an image smaller than 2MB.", "danger");
-                if (imageInput) {
-                    imageInput.value = "";
-                }
+            const invalidFile = selectedFiles.find(function (file) {
+                return !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+                    file.size < 1 || file.size > 2 * 1024 * 1024;
+            });
+            if (invalidFile) {
+                setItemStatus("Each photo must be a JPG, PNG, or WEBP file smaller than 2MB.", "danger");
+                imageInput.value = "";
                 resetPreview();
                 return;
             }
 
             setItemStatus("", "info");
-            const reader = new FileReader();
-            reader.onload = function (event) {
-                if (preview) {
-                    preview.src = event.target.result;
+            resetPreview();
+            if (photoCount) {
+                photoCount.textContent = `${selectedFiles.length} / 5`;
+            }
+            selectedFiles.forEach(function (file, index) {
+                const url = URL.createObjectURL(file);
+                previewUrls.push(url);
+                if (index === 0 && preview) {
+                    preview.src = url;
+                    previewContainer?.classList.remove("d-none");
+                    dropPlaceholder?.classList.add("d-none");
                 }
-                previewContainer?.classList.remove("d-none");
-                dropPlaceholder?.classList.add("d-none");
-            };
-            reader.readAsDataURL(file);
+                if (thumbnails) {
+                    const thumbnail = document.createElement("img");
+                    thumbnail.src = url;
+                    thumbnail.alt = `Selected photo ${index + 1}`;
+                    thumbnails.append(thumbnail);
+                }
+            });
+            thumbnails?.classList.toggle("d-none", selectedFiles.length < 2);
         }
 
         if (imageInput && preview && previewContainer) {
             imageInput.addEventListener("change", function () {
-                showImagePreview(imageInput.files[0]);
+                showImagePreviews(imageInput.files);
             });
         }
 
@@ -392,16 +967,19 @@
             });
 
             dropzone.addEventListener("drop", function (event) {
-                const droppedFile = event.dataTransfer?.files?.[0];
-                if (!droppedFile) {
+                const droppedFiles = Array.from(event.dataTransfer?.files || []);
+                if (!droppedFiles.length) {
                     return;
                 }
                 const dataTransfer = new DataTransfer();
-                dataTransfer.items.add(droppedFile);
+                droppedFiles.forEach((file) => dataTransfer.items.add(file));
                 imageInput.files = dataTransfer.files;
-                showImagePreview(droppedFile);
+                showImagePreviews(imageInput.files);
             });
         }
+
+        transactionTypeInput?.addEventListener("change", updatePriceRequirement);
+        updatePriceRequirement();
 
         if (descriptionInput && descriptionCount) {
             const updateCount = function () {
@@ -424,35 +1002,37 @@
 
             const name = document.getElementById("itemName").value.trim();
             const category = document.getElementById("itemCategory").value;
-            const price = document.getElementById("itemPrice").value.trim();
+            const price = priceInput.value.trim();
             const condition = document.getElementById("itemCondition").value;
             const description = document.getElementById("itemDescription").value.trim();
-            const file = imageInput?.files[0];
+            const selectedFiles = Array.from(imageInput?.files || []);
+            const transactionType = transactionTypeInput?.value || "Selling";
             const submitButton = form.querySelector('button[type="submit"]');
 
-            if (!name || !category || !price || !condition || !description) {
+            if (!name || !category || (!price && !["Trading", "Borrowing"].includes(transactionType)) ||
+                !condition || !description) {
                 setItemStatus("Please fill in all required fields.", "danger");
                 return;
             }
 
-            const numericPrice = Number(price);
-            if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
-                setItemStatus("Price must be greater than 0.", "danger");
+            const numericPrice = price === "" ? 0 : Number(price);
+            const priceMustBePositive = ["Selling", "Renting"].includes(transactionType);
+            if (!Number.isFinite(numericPrice) || numericPrice < 0 ||
+                (priceMustBePositive && numericPrice <= 0)) {
+                setItemStatus(priceMustBePositive ? "Price must be greater than 0." : "Price cannot be negative.", "danger");
                 return;
             }
 
-            if (!file) {
-                setItemStatus("Please upload a product photo.", "danger");
+            if (!selectedFiles.length) {
+                setItemStatus("Please upload at least one product photo.", "danger");
                 return;
             }
 
-            if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-                setItemStatus("Use a JPG, PNG, or WEBP image.", "danger");
-                return;
-            }
-
-            if (file.size > 2 * 1024 * 1024) {
-                setItemStatus("Please choose an image smaller than 2MB.", "danger");
+            if (selectedFiles.length > 5 || selectedFiles.some(function (file) {
+                return !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+                    file.size < 1 || file.size > 2 * 1024 * 1024;
+            })) {
+                setItemStatus("Upload up to 5 JPG, PNG, or WEBP photos, each smaller than 2MB.", "danger");
                 return;
             }
 
@@ -483,6 +1063,7 @@
                 displayFeaturedProducts();
                 form.reset();
                 resetPreview();
+                updatePriceRequirement();
                 if (descriptionCount) {
                     descriptionCount.textContent = "0 / 5000";
                 }
@@ -525,9 +1106,22 @@
         const previousButton = document.getElementById("myListingsPrevious");
         const nextButton = document.getElementById("myListingsNext");
         const modalElement = document.getElementById("editListingModal");
+        const editTransactionType = document.getElementById("editListingTransactionType");
+        const editPrice = document.getElementById("editListingPrice");
         let listings = [];
         let currentPage = 1;
         let totalPages = 1;
+
+        function updateEditPriceRequirement() {
+            const optionalPrice = ["Trading", "Borrowing"].includes(editTransactionType?.value);
+            if (editPrice) {
+                editPrice.required = !optionalPrice;
+                editPrice.min = optionalPrice ? "0" : "0.01";
+            }
+        }
+
+        editTransactionType?.addEventListener("change", updateEditPriceRequirement);
+        updateEditPriceRequirement();
 
         function setStatus(message, type = "info") {
             if (!status) {
@@ -640,11 +1234,13 @@
 
                 editForm.querySelector('[name="listing_id"]').value = String(listing.listingId);
                 editForm.querySelector('[name="name"]').value = listing.name;
+                editForm.querySelector('[name="transaction_type"]').value = listing.transactionType || "Selling";
                 editForm.querySelector('[name="category"]').value = listing.category;
                 editForm.querySelector('[name="price"]').value = String(listing.price);
                 editForm.querySelector('[name="condition"]').value = listing.condition;
                 editForm.querySelector('[name="description"]').value = listing.description;
-                editForm.querySelector('[name="image"]').value = "";
+                editForm.querySelector('[name="images[]"]').value = "";
+                updateEditPriceRequirement();
                 bootstrap.Modal.getOrCreateInstance(modalElement).show();
                 return;
             }

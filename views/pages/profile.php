@@ -2,7 +2,6 @@
      PROFILE HERO BANNER
 ═══════════════════════════════════════════════════════════ -->
 <div class="profile-hero">
-    <div class="profile-hero__cover"></div>
     <div class="container position-relative">
         <div class="profile-hero__body">
             <!-- Avatar -->
@@ -16,6 +15,10 @@
                         <i class="bi bi-person-fill"></i>
                     </div>
                 <?php endif; ?>
+                <label for="profileAvatar" class="profile-hero__change-photo">
+                    <i class="bi bi-camera-fill"></i>
+                    Change Profile Picture
+                </label>
             </div>
             <!-- Identity -->
             <div class="profile-hero__identity">
@@ -209,22 +212,11 @@
                             <div class="form-text text-end"><span id="bioCount">0</span>/255</div>
                         </div>
 
-                        <!-- Avatar upload -->
-                        <div class="profile-upload-zone mb-4">
-                            <i class="bi bi-image profile-upload-zone__icon"></i>
-                            <p class="profile-upload-zone__label mb-1">
-                                <label for="profileAvatar" class="profile-upload-zone__link">
-                                    Choose a photo
-                                </label>
-                                or drag & drop
-                            </p>
-                            <p class="profile-upload-zone__hint">JPG, PNG, or WEBP · max 2 MB</p>
-                            <input type="file"
-                                   class="profile-upload-zone__input"
-                                   id="profileAvatar"
-                                   name="avatar"
-                                   accept="image/jpeg,image/png,image/webp">
-                        </div>
+                        <input type="file"
+                               class="d-none"
+                               id="profileAvatar"
+                               name="avatar"
+                               accept="image/jpeg,image/png,image/webp">
 
                         <div class="d-flex gap-2">
                             <button type="submit" class="btn btn-pup px-4">
@@ -337,25 +329,30 @@
         bio.addEventListener('input', update);
     }
 
-    // Avatar dropzone
-    const zone = document.querySelector('.profile-upload-zone');
+    // Live hero avatar preview when selecting a file
     const fileInput = document.getElementById('profileAvatar');
-    if (zone && fileInput) {
-        zone.addEventListener('click', () => fileInput.click());
-        zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('is-over'); });
-        zone.addEventListener('dragleave', () => zone.classList.remove('is-over'));
-        zone.addEventListener('drop', (e) => {
-            e.preventDefault();
-            zone.classList.remove('is-over');
-            if (e.dataTransfer.files.length) {
-                fileInput.files = e.dataTransfer.files;
-                zone.querySelector('.profile-upload-zone__label').textContent = e.dataTransfer.files[0].name;
-            }
-        });
+    const avatarWrap = document.querySelector('.profile-hero__avatar-wrap');
+    if (fileInput && avatarWrap) {
         fileInput.addEventListener('change', () => {
-            if (fileInput.files.length) {
-                zone.querySelector('.profile-upload-zone__label').innerHTML = fileInput.files[0].name;
-            }
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                let img = avatarWrap.querySelector('img.profile-hero__avatar');
+                if (!img) {
+                    const placeholder = avatarWrap.querySelector('.profile-hero__avatar--placeholder');
+                    img = document.createElement('img');
+                    img.className = 'profile-hero__avatar';
+                    img.alt = 'Profile photo';
+                    if (placeholder) {
+                        placeholder.replaceWith(img);
+                    } else {
+                        avatarWrap.prepend(img);
+                    }
+                }
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
         });
     }
 })();

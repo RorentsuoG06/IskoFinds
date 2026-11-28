@@ -3,6 +3,7 @@ mysqli_report(MYSQLI_REPORT_OFF);
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/NexconnService.php";
+require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -44,8 +45,131 @@ function removeUploadedProductImage(string $imagePath): void
     }
 }
 
+/**
+ * Normalizes $_FILES["images"] (multi-upload) or $_FILES["image"] (single upload)
+ * into a flat list of file arrays.
+ */
+function collectUploadedProductImages(): array
+{
+    $collected = [];
+
+    if (isset($_FILES["images"]) && is_array($_FILES["images"]["name"] ?? null)) {
+        $names = $_FILES["images"]["name"];
+        $count = count($names);
+        for ($i = 0; $i < $count; $i++) {
+            $err = (int) ($_FILES["images"]["error"][$i] ?? UPLOAD_ERR_NO_FILE);
+            if ($err === UPLOAD_ERR_NO_FILE) {
+                continue;
+            }
+            $collected[] = [
+                "name" => $_FILES["images"]["name"][$i] ?? "",
+                "type" => $_FILES["images"]["type"][$i] ?? "",
+                "tmp_name" => $_FILES["images"]["tmp_name"][$i] ?? "",
+                "error" => $err,
+                "size" => (int) ($_FILES["images"]["size"][$i] ?? 0),
+            ];
+        }
+    }
+
+    if ($collected === [] && isset($_FILES["image"]) && is_array($_FILES["image"])) {
+        $err = (int) ($_FILES["image"]["error"] ?? UPLOAD_ERR_NO_FILE);
+        if ($err !== UPLOAD_ERR_NO_FILE) {
+            $collected[] = [
+                "name" => $_FILES["image"]["name"] ?? "",
+                "type" => $_FILES["image"]["type"] ?? "",
+                "tmp_name" => $_FILES["image"]["tmp_name"] ?? "",
+                "error" => $err,
+                "size" => (int) ($_FILES["image"]["size"] ?? 0),
+            ];
+        }
+    }
+
+    return $collected;
+}
+
+function fetchListingImagesMap(mysqli $conn, array $listingIds): array
+{
+    if ($listingIds === []) {
+        return [];
+    }
+
+    $placeholders = implode(",", array_fill(0, count($listingIds), "?"));
+    $types = str_repeat("i", count($listingIds));
+    $stmt = mysqli_prepare(
+        $conn,
+        "SELECT listing_id, image_path
+         FROM marketplace_listing_images
+         WHERE listing_id IN ($placeholders)
+         ORDER BY sort_order ASC, image_id ASC"
+    );
+    if (!$stmt) {
+        return [];
+    }
+
+    productsBindQueryParams($stmt, $types, $listingIds);
+    if (!mysqli_stmt_execute($stmt)) {
+        mysqli_stmt_close($stmt);
+        return [];
+    }
+
+    $result = mysqli_stmt_get_result($stmt);
+    $map = [];
+    if ($result) {
+        while ($row = mysqli_fetch_assoc($result)) {
+            $lid = (int) $row["listing_id"];
+            $map[$lid][] = (string) $row["image_path"];
+        }
+        mysqli_free_result($result);
+    }
+    mysqli_stmt_close($stmt);
+    return $map;
+}
+
+function fetchSellerRatingsMap(mysqli $conn, array $sellerIds): array
+{
+    if ($sellerIds === []) {
+        return [];
+    }
+
+    $sellerIds = array_values(array_unique(array_map("intval", $sellerIds)));
+    $placeholders = implode(",", array_fill(0, count($sellerIds), "?"));
+    $types = str_repeat("i", count($sellerIds));
+    $stmt = mysqli_prepare(
+        $conn,
+        "SELECT seller_user_id, AVG(rating) AS avg_rating, COUNT(*) AS rating_count
+         FROM marketplace_seller_ratings
+         WHERE seller_user_id IN ($placeholders)
+         GROUP BY seller_user_id"
+    );
+    if (!$stmt) {
+        return [];
+    }
+
+    productsBindQueryParams($stmt, $types, $sellerIds);
+    if (!mysqli_stmt_execute($stmt)) {
+        mysqli_stmt_close($stmt);
+        return [];
+    }
+
+    $result = mysqli_stmt_get_result($stmt);
+    $map = [];
+    if ($result) {
+        while ($row = mysqli_fetch_assoc($result)) {
+            $sid = (int) $row["seller_user_id"];
+            $map[$sid] = [
+                "avg" => round((float) $row["avg_rating"], 1),
+                "count" => (int) $row["rating_count"],
+            ];
+        }
+        mysqli_free_result($result);
+    }
+    mysqli_stmt_close($stmt);
+    return $map;
+}
+
 ensureSessionStarted();
 restoreRememberedSession();
+ensureMarketplaceFeatureSchema($conn);
 
 if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $mineParam = (string) ($_GET["mine"] ?? "0");
@@ -63,10 +187,12 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 
     $search = trim((string) ($_GET["q"] ?? ""));
     $category = trim((string) ($_GET["category"] ?? "all"));
+    $transactionType = trim((string) ($_GET["transaction_type"] ?? "all"));
     $sort = (string) ($_GET["sort"] ?? "default");
     $page = filter_var($_GET["page"] ?? 1, FILTER_VALIDATE_INT);
     $perPage = filter_var($_GET["per_page"] ?? 12, FILTER_VALIDATE_INT);
     $categories = ["Books", "Uniforms", "Electronics", "School Supplies", "Others"];
+    $transactionTypes = ["Selling", "Trading", "Renting", "Borrowing"];
     $sortOptions = [
         "default" => "l.created_at DESC, l.listing_id DESC",
         "low" => "l.price ASC, l.listing_id DESC",
@@ -78,6 +204,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         strlen($search) > 480 ||
         preg_match('//u', $search) !== 1 ||
         ($category !== "" && $category !== "all" && !in_array($category, $categories, true)) ||
+        ($transactionType !== "" && $transactionType !== "all" && !in_array($transactionType, $transactionTypes, true)) ||
         !isset($sortOptions[$sort]) ||
         $page === false ||
         $page < 1 ||
@@ -100,6 +227,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     if ($category !== "" && $category !== "all") {
         $filters[] = "l.category = ?";
         $filterParams[] = $category;
+        $filterTypes .= "s";
+    }
+    if ($transactionType !== "" && $transactionType !== "all") {
+        $filters[] = "l.transaction_type = ?";
+        $filterParams[] = $transactionType;
         $filterTypes .= "s";
     }
     if ($search !== "") {
@@ -139,7 +271,8 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $offset = ($page - 1) * $perPage;
     $queryParams = array_merge($filterParams, [$perPage, $offset]);
     $queryTypes = $filterTypes . "ii";
-    $query = "SELECT l.listing_id, l.seller_user_id, l.name, l.price, l.category,
+    $query = "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
+                     l.transaction_type AS transactionType, l.category,
                      l.item_condition AS `condition`, l.description,
                      l.image_path AS image, u.full_name AS seller,
                      u.nexconn_user_id AS sellerUserId"
@@ -169,13 +302,39 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         productsJsonResponse(500, ["success" => false, "message" => "Unable to load listings."]);
     }
 
+    $rawListings = [];
+    $listingIds = [];
+    $sellerIds = [];
+    while ($row = mysqli_fetch_assoc($result)) {
+        $rawListings[] = $row;
+        $listingIds[] = (int) $row["listing_id"];
+        $sellerIds[] = (int) $row["seller_user_id"];
+    }
+    mysqli_free_result($result);
+    mysqli_stmt_close($listStmt);
+
+    $imagesMap = fetchListingImagesMap($conn, $listingIds);
+    $ratingsMap = fetchSellerRatingsMap($conn, $sellerIds);
+
     $listings = [];
-    while ($listing = mysqli_fetch_assoc($result)) {
-        $listing["id"] = "market-" . (int) $listing["listing_id"];
-        $listing["listingId"] = (int) $listing["listing_id"];
+    foreach ($rawListings as $listing) {
+        $lid = (int) $listing["listing_id"];
+        $sid = (int) $listing["seller_user_id"];
+        $gallery = $imagesMap[$lid] ?? [];
+        if ($gallery === [] && !empty($listing["image"])) {
+            $gallery = [(string) $listing["image"]];
+        }
+        $ratingInfo = $ratingsMap[$sid] ?? ["avg" => null, "count" => 0];
+
+        $listing["id"] = "market-" . $lid;
+        $listing["listingId"] = $lid;
+        $listing["sellerId"] = $sid;
         $listing["price"] = (float) $listing["price"];
-        $listing["isOwnListing"] = $viewerId > 0 &&
-            (int) $listing["seller_user_id"] === $viewerId;
+        $listing["transactionType"] = (string) ($listing["transactionType"] ?: "Selling");
+        $listing["images"] = $gallery;
+        $listing["sellerRatingAvg"] = $ratingInfo["avg"];
+        $listing["sellerRatingCount"] = $ratingInfo["count"];
+        $listing["isOwnListing"] = $viewerId > 0 && $sid === $viewerId;
         $listing["canContactSeller"] = $viewerId > 0 &&
             !$listing["isOwnListing"] &&
             is_string($listing["sellerUserId"]) &&
@@ -185,8 +344,6 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $listings[] = $listing;
     }
 
-    mysqli_free_result($result);
-    mysqli_stmt_close($listStmt);
     mysqli_close($conn);
     productsJsonResponse(200, [
         "success" => true,
@@ -257,7 +414,9 @@ if ($action === "delete") {
         mysqli_close($conn);
         productsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
     }
-    $imagePath = (string) $imagePath;
+
+    $galleryMap = fetchListingImagesMap($conn, [$listingId]);
+    $allImagesToDelete = array_unique(array_merge([(string) $imagePath], $galleryMap[$listingId] ?? []));
 
     $deleteStmt = mysqli_prepare(
         $conn,
@@ -284,18 +443,36 @@ if ($action === "delete") {
 
     mysqli_stmt_close($deleteStmt);
     mysqli_close($conn);
-    removeUploadedProductImage($imagePath);
+    foreach ($allImagesToDelete as $path) {
+        removeUploadedProductImage($path);
+    }
     productsJsonResponse(200, ["success" => true, "listingId" => (int) $listingId]);
 }
 
 $name = trim((string) ($_POST["name"] ?? ""));
 $category = trim((string) ($_POST["category"] ?? ""));
 $condition = trim((string) ($_POST["condition"] ?? ""));
+$transactionType = trim((string) ($_POST["transaction_type"] ?? "Selling"));
 $description = trim((string) ($_POST["description"] ?? ""));
 $priceInput = trim((string) ($_POST["price"] ?? ""));
-$validPriceFormat = preg_match('/^\d+(?:\.\d{1,2})?$/D', $priceInput) === 1;
+
 $allowedCategories = ["Books", "Uniforms", "Electronics", "School Supplies", "Others"];
 $allowedConditions = ["New", "Like New", "Good", "Fair"];
+$allowedTransactionTypes = ["Selling", "Trading", "Renting", "Borrowing"];
+
+if (!in_array($transactionType, $allowedTransactionTypes, true)) {
+    mysqli_close($conn);
+    productsJsonResponse(422, ["success" => false, "message" => "Choose a valid transaction option."]);
+}
+
+// Trading and Borrowing allow 0.00 (optional price)
+if ($priceInput === "" && in_array($transactionType, ["Trading", "Borrowing"], true)) {
+    $priceInput = "0";
+}
+
+$validPriceFormat = preg_match('/^\d+(?:\.\d{1,2})?$/D', $priceInput) === 1;
+$numericPrice = is_numeric($priceInput) ? (float) $priceInput : -1.0;
+$priceRequiredPositive = in_array($transactionType, ["Selling", "Renting"], true);
 
 if (
     $name === "" ||
@@ -307,9 +484,9 @@ if (
     strlen($description) > 5000 ||
     preg_match('//u', $description) !== 1 ||
     !$validPriceFormat ||
-    !is_numeric($priceInput) ||
-    (float) $priceInput <= 0 ||
-    (float) $priceInput > 99999999.99
+    ($priceRequiredPositive && $numericPrice <= 0) ||
+    (!$priceRequiredPositive && $numericPrice < 0) ||
+    $numericPrice > 99999999.99
 ) {
     mysqli_close($conn);
     productsJsonResponse(422, ["success" => false, "message" => "Check the listing details and try again."]);
@@ -323,6 +500,7 @@ $imageExtensions = [
 
 $listingId = null;
 $currentImagePath = "";
+$previousGalleryPaths = [];
 if ($action === "update") {
     $listingId = filter_var($_POST["listing_id"] ?? null, FILTER_VALIDATE_INT);
     if ($listingId === false || $listingId < 1) {
@@ -358,6 +536,8 @@ if ($action === "update") {
         productsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
     }
     $currentImagePath = (string) $currentImagePath;
+    $galleryMap = fetchListingImagesMap($conn, [$listingId]);
+    $previousGalleryPaths = array_unique(array_merge([$currentImagePath], $galleryMap[$listingId] ?? []));
 }
 
 $sellerUserId = (int) $_SESSION["user_id"];
@@ -367,67 +547,108 @@ if ($action === "create" && $sellerNexconnId === null) {
     productsJsonResponse(500, ["success" => false, "message" => "Unable to link this listing to your account."]);
 }
 
-$image = $_FILES["image"] ?? null;
-$hasImage = is_array($image) && ($image["error"] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
-if (
-    ($action === "create" && !$hasImage) ||
-    ($hasImage && (
-        ($image["error"] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK ||
-        !is_uploaded_file($image["tmp_name"] ?? "") ||
-        ($image["size"] ?? 0) < 1 ||
-        $image["size"] > 2 * 1024 * 1024
-    ))
-) {
+$uploadedFiles = collectUploadedProductImages();
+$hasImages = $uploadedFiles !== [];
+if ($action === "create" && !$hasImages) {
     mysqli_close($conn);
-    productsJsonResponse(422, ["success" => false, "message" => "Choose an image smaller than 2MB."]);
+    productsJsonResponse(422, ["success" => false, "message" => "Please upload at least 1 product photo."]);
+}
+if (count($uploadedFiles) > 5) {
+    mysqli_close($conn);
+    productsJsonResponse(422, ["success" => false, "message" => "You can upload up to 5 photos per listing."]);
 }
 
-$imageUrl = $currentImagePath;
-$uploadedImagePath = "";
-if ($hasImage) {
-    $finfo = new finfo(FILEINFO_MIME_TYPE);
-    $mimeType = $finfo->file($image["tmp_name"]);
-    if (!isset($imageExtensions[$mimeType])) {
-        mysqli_close($conn);
-        productsJsonResponse(422, ["success" => false, "message" => "Use a JPG, PNG, or WEBP image."]);
-    }
-
+$uploadedDiskPaths = [];
+$uploadedUrls = [];
+if ($hasImages) {
     $uploadDirectory = __DIR__ . "/../uploads/products";
     if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
         mysqli_close($conn);
         error_log("Unable to create the marketplace product upload directory.");
-        productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product image."]);
+        productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
     }
 
-    $imageFileName = bin2hex(random_bytes(16)) . "." . $imageExtensions[$mimeType];
-    $uploadedImagePath = $uploadDirectory . "/" . $imageFileName;
-    $imageUrl = "uploads/products/" . $imageFileName;
-    if (!move_uploaded_file($image["tmp_name"], $uploadedImagePath)) {
-        mysqli_close($conn);
-        error_log("Unable to move an uploaded marketplace product image.");
-        productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product image."]);
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    foreach ($uploadedFiles as $file) {
+        if (
+            $file["error"] !== UPLOAD_ERR_OK ||
+            !is_uploaded_file($file["tmp_name"]) ||
+            $file["size"] < 1 ||
+            $file["size"] > 2 * 1024 * 1024
+        ) {
+            foreach ($uploadedDiskPaths as $diskPath) {
+                if (is_file($diskPath)) {
+                    unlink($diskPath);
+                }
+            }
+            mysqli_close($conn);
+            productsJsonResponse(422, ["success" => false, "message" => "Each image must be smaller than 2MB."]);
+        }
+
+        $mimeType = $finfo->file($file["tmp_name"]);
+        if (!isset($imageExtensions[$mimeType])) {
+            foreach ($uploadedDiskPaths as $diskPath) {
+                if (is_file($diskPath)) {
+                    unlink($diskPath);
+                }
+            }
+            mysqli_close($conn);
+            productsJsonResponse(422, ["success" => false, "message" => "Use JPG, PNG, or WEBP images only."]);
+        }
+
+        $imageFileName = bin2hex(random_bytes(16)) . "." . $imageExtensions[$mimeType];
+        $diskPath = $uploadDirectory . "/" . $imageFileName;
+        if (!move_uploaded_file($file["tmp_name"], $diskPath)) {
+            foreach ($uploadedDiskPaths as $prevPath) {
+                if (is_file($prevPath)) {
+                    unlink($prevPath);
+                }
+            }
+            mysqli_close($conn);
+            error_log("Unable to move an uploaded marketplace product image.");
+            productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
+        }
+        $uploadedDiskPaths[] = $diskPath;
+        $uploadedUrls[] = "uploads/products/" . $imageFileName;
     }
 }
 
-$price = round((float) $priceInput, 2);
+$imageUrl = $hasImages ? $uploadedUrls[0] : $currentImagePath;
+$price = round($numericPrice, 2);
+
+if (!mysqli_begin_transaction($conn)) {
+    foreach ($uploadedDiskPaths as $diskPath) {
+        if (is_file($diskPath)) {
+            unlink($diskPath);
+        }
+    }
+    error_log("Unable to begin marketplace listing save transaction.");
+    mysqli_close($conn);
+    productsJsonResponse(500, ["success" => false, "message" => "Unable to save the listing."]);
+}
+
 if ($action === "update") {
     $stmt = mysqli_prepare(
         $conn,
         "UPDATE marketplace_listings
-         SET name = ?, price = ?, category = ?, item_condition = ?, description = ?, image_path = ?
+         SET name = ?, price = ?, transaction_type = ?, category = ?, item_condition = ?, description = ?, image_path = ?
          WHERE listing_id = ? AND seller_user_id = ?"
     );
 } else {
     $stmt = mysqli_prepare(
         $conn,
         "INSERT INTO marketplace_listings
-            (seller_user_id, name, price, category, item_condition, description, image_path)
-         VALUES (?, ?, ?, ?, ?, ?, ?)"
+            (seller_user_id, name, price, transaction_type, category, item_condition, description, image_path)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     );
 }
+
 if (!$stmt) {
-    if ($uploadedImagePath !== "") {
-        unlink($uploadedImagePath);
+    mysqli_rollback($conn);
+    foreach ($uploadedDiskPaths as $diskPath) {
+        if (is_file($diskPath)) {
+            unlink($diskPath);
+        }
     }
     mysqli_close($conn);
     error_log("Unable to prepare marketplace listing save.");
@@ -437,9 +658,10 @@ if (!$stmt) {
 if ($action === "update") {
     mysqli_stmt_bind_param(
         $stmt,
-        "sdssssii",
+        "sdsssssii",
         $name,
         $price,
+        $transactionType,
         $category,
         $condition,
         $description,
@@ -450,93 +672,125 @@ if ($action === "update") {
 } else {
     mysqli_stmt_bind_param(
         $stmt,
-        "isdssss",
+        "isdsssss",
         $sellerUserId,
         $name,
         $price,
+        $transactionType,
         $category,
         $condition,
         $description,
         $imageUrl
     );
 }
+
 if (!mysqli_stmt_execute($stmt)) {
     error_log("Unable to save marketplace listing: " . mysqli_stmt_error($stmt));
     mysqli_stmt_close($stmt);
-    if ($uploadedImagePath !== "") {
-        unlink($uploadedImagePath);
+    mysqli_rollback($conn);
+    foreach ($uploadedDiskPaths as $diskPath) {
+        if (is_file($diskPath)) {
+            unlink($diskPath);
+        }
     }
     mysqli_close($conn);
     productsJsonResponse(500, ["success" => false, "message" => "Unable to save the listing."]);
 }
 
-$affectedRows = mysqli_stmt_affected_rows($stmt);
-if ($action === "update" && $affectedRows !== 1 && $affectedRows !== 0) {
-    mysqli_stmt_close($stmt);
-    if ($uploadedImagePath !== "") {
-        unlink($uploadedImagePath);
-    }
-    mysqli_close($conn);
-    productsJsonResponse(500, ["success" => false, "message" => "Unable to update the listing."]);
-}
-if ($action === "update" && $affectedRows === 0) {
-    $verifyStmt = mysqli_prepare(
-        $conn,
-        "SELECT 1
-         FROM marketplace_listings
-         WHERE listing_id = ? AND seller_user_id = ?
-         LIMIT 1"
-    );
-    if (!$verifyStmt) {
-        mysqli_stmt_close($stmt);
-        if ($uploadedImagePath !== "") {
-            unlink($uploadedImagePath);
-        }
-        error_log("Unable to verify marketplace listing update.");
-        mysqli_close($conn);
-        productsJsonResponse(500, ["success" => false, "message" => "Unable to update the listing."]);
-    }
-
-    mysqli_stmt_bind_param($verifyStmt, "ii", $listingId, $sellerUserId);
-    if (!mysqli_stmt_execute($verifyStmt)) {
-        error_log("Unable to verify marketplace listing update: " . mysqli_stmt_error($verifyStmt));
-        mysqli_stmt_close($verifyStmt);
-        mysqli_stmt_close($stmt);
-        if ($uploadedImagePath !== "") {
-            unlink($uploadedImagePath);
-        }
-        mysqli_close($conn);
-        productsJsonResponse(500, ["success" => false, "message" => "Unable to update the listing."]);
-    }
-    mysqli_stmt_store_result($verifyStmt);
-    $listingStillExists = mysqli_stmt_num_rows($verifyStmt) === 1;
-    mysqli_stmt_close($verifyStmt);
-    if (!$listingStillExists) {
-        mysqli_stmt_close($stmt);
-        if ($uploadedImagePath !== "") {
-            unlink($uploadedImagePath);
-        }
-        mysqli_close($conn);
-        productsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
-    }
-}
-
-$previousImagePath = $currentImagePath;
 if ($action === "create") {
-    $listingId = mysqli_insert_id($conn);
+    $listingId = (int) mysqli_insert_id($conn);
 }
 mysqli_stmt_close($stmt);
-mysqli_close($conn);
 
-if ($action === "update" && $uploadedImagePath !== "") {
-    removeUploadedProductImage($previousImagePath);
-    productsJsonResponse(200, [
-        "success" => true,
-        "listingId" => (int) $listingId
-    ]);
+if ($hasImages && $listingId > 0) {
+    if ($action === "update") {
+        $clearStmt = mysqli_prepare($conn, "DELETE FROM marketplace_listing_images WHERE listing_id = ?");
+        if (!$clearStmt) {
+            mysqli_rollback($conn);
+            foreach ($uploadedDiskPaths as $diskPath) {
+                if (is_file($diskPath)) {
+                    unlink($diskPath);
+                }
+            }
+            error_log("Unable to prepare marketplace listing image replacement.");
+            mysqli_close($conn);
+            productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
+        }
+        mysqli_stmt_bind_param($clearStmt, "i", $listingId);
+        if (!mysqli_stmt_execute($clearStmt)) {
+            error_log("Unable to replace marketplace listing images: " . mysqli_stmt_error($clearStmt));
+            mysqli_stmt_close($clearStmt);
+            mysqli_rollback($conn);
+            foreach ($uploadedDiskPaths as $diskPath) {
+                if (is_file($diskPath)) {
+                    unlink($diskPath);
+                }
+            }
+            mysqli_close($conn);
+            productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
+        }
+        mysqli_stmt_close($clearStmt);
+    }
+
+    $imgStmt = mysqli_prepare(
+        $conn,
+        "INSERT INTO marketplace_listing_images (listing_id, image_path, sort_order) VALUES (?, ?, ?)"
+    );
+    if (!$imgStmt) {
+        mysqli_rollback($conn);
+        foreach ($uploadedDiskPaths as $diskPath) {
+            if (is_file($diskPath)) {
+                unlink($diskPath);
+            }
+        }
+        error_log("Unable to prepare marketplace listing image records.");
+        mysqli_close($conn);
+        productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
+    }
+    $imagesSaved = true;
+    foreach ($uploadedUrls as $order => $url) {
+        mysqli_stmt_bind_param($imgStmt, "isi", $listingId, $url, $order);
+        if (!mysqli_stmt_execute($imgStmt)) {
+            error_log("Unable to save a marketplace listing image: " . mysqli_stmt_error($imgStmt));
+            $imagesSaved = false;
+            break;
+        }
+    }
+    mysqli_stmt_close($imgStmt);
+    if (!$imagesSaved) {
+        mysqli_rollback($conn);
+        foreach ($uploadedDiskPaths as $diskPath) {
+            if (is_file($diskPath)) {
+                unlink($diskPath);
+            }
+        }
+        mysqli_close($conn);
+        productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
+    }
 }
 
+if (!mysqli_commit($conn)) {
+    mysqli_rollback($conn);
+    foreach ($uploadedDiskPaths as $diskPath) {
+        if (is_file($diskPath)) {
+            unlink($diskPath);
+        }
+    }
+    error_log("Unable to commit marketplace listing changes.");
+    mysqli_close($conn);
+    productsJsonResponse(500, ["success" => false, "message" => "Unable to save the listing."]);
+}
+
+$ratingsMap = fetchSellerRatingsMap($conn, [$sellerUserId]);
+$ratingInfo = $ratingsMap[$sellerUserId] ?? ["avg" => null, "count" => 0];
+mysqli_close($conn);
+
 if ($action === "update") {
+    if ($hasImages) {
+        foreach ($previousGalleryPaths as $oldPath) {
+            removeUploadedProductImage($oldPath);
+        }
+    }
     productsJsonResponse(200, [
         "success" => true,
         "listingId" => (int) $listingId
@@ -548,14 +802,19 @@ productsJsonResponse(201, [
     "product" => [
         "id" => "market-" . $listingId,
         "listingId" => $listingId,
+        "sellerId" => $sellerUserId,
         "name" => $name,
         "price" => $price,
+        "transactionType" => $transactionType,
         "category" => $category,
         "condition" => $condition,
         "description" => $description,
         "image" => $imageUrl,
+        "images" => $uploadedUrls,
         "seller" => $_SESSION["full_name"] ?? "PUPMarket Student",
         "sellerUserId" => $sellerNexconnId,
+        "sellerRatingAvg" => $ratingInfo["avg"],
+        "sellerRatingCount" => $ratingInfo["count"],
         "isOwnListing" => true,
         "canContactSeller" => false,
         "isServerListing" => true

@@ -1,7 +1,7 @@
 <section class="page-header">
     <div class="container text-center">
-        <h1 class="fw-bold">Items for Sale</h1>
-        <p>Browse products posted by PUP Biñan students.</p>
+        <h1 class="fw-bold">Student Marketplace</h1>
+        <p>Buy, trade, rent, or borrow items posted by PUP Biñan students.</p>
     </div>
 </section>
 
@@ -10,7 +10,7 @@
 
         <div class="row g-3 mb-5">
 
-            <div class="col-md-5">
+            <div class="col-md-4">
                 <div class="input-group">
                     <span class="input-group-text">
                         <i class="bi bi-search"></i>
@@ -40,7 +40,23 @@
 
             </div>
 
-            <div class="col-md-4">
+            <div class="col-md-2">
+
+                <select class="form-select"
+                        id="transactionFilter"
+                        aria-label="Filter by transaction option">
+
+                    <option value="all">All Options</option>
+                    <option value="Selling">For Sale</option>
+                    <option value="Trading">For Trade</option>
+                    <option value="Renting">For Rent</option>
+                    <option value="Borrowing">Borrow</option>
+
+                </select>
+
+            </div>
+
+            <div class="col-md-3">
 
                 <select class="form-select"
                         id="sortFilter">
@@ -101,85 +117,5 @@
     </div>
 </section>
 
-<div class="modal fade" id="productModal">
-
-    <div class="modal-dialog modal-dialog-centered">
-
-        <div class="modal-content">
-
-            <div class="modal-header">
-
-                <h5 class="modal-title"
-                    id="productName">
-                    Product
-                </h5>
-
-                <button class="btn-close"
-                        data-bs-dismiss="modal">
-                </button>
-
-            </div>
-
-            <div class="modal-body product-modal-details">
-
-                <img id="productImage"
-                     src=""
-                     class="img-fluid product-modal-image"
-                     alt="Product image">
-
-                <p>
-                    <strong>Price:</strong>
-                    <span id="productPrice"></span>
-                </p>
-
-                <p>
-                    <strong>Category:</strong>
-                    <span id="productCategory"></span>
-                </p>
-
-                <p>
-                    <strong>Condition:</strong>
-                    <span id="productCondition"></span>
-                </p>
-
-                <p>
-                    <strong>Description:</strong>
-                    <span id="productDescription"></span>
-                </p>
-
-                <p>
-                    <strong>Seller:</strong>
-                    <span id="productSeller"></span>
-                </p>
-
-            </div>
-
-            <div class="modal-footer">
-
-                <button type="button"
-                        class="btn btn-pup"
-                        id="contactSellerBtn"
-                        data-authenticated="<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>">
-
-                    <i class="bi bi-chat"></i>
-                    Chat with Seller
-
-                </button>
-                <button type="button"
-                        class="btn btn-outline-danger"
-                        id="reportListingBtn"
-                        data-authenticated="<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>">
-                    <i class="bi bi-flag"></i>
-                    Report
-                </button>
-                <p id="sellerChatStatus" class="small text-muted mb-0" aria-live="polite"></p>
-
-            </div>
-
-        </div>
-
-    </div>
-
-</div>
-
+<?php require VIEWS_PATH . "/partials/product_modal.php"; ?>
 <?php require VIEWS_PATH . "/partials/report_modal.php"; ?>

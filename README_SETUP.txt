@@ -118,6 +118,19 @@ database/migrations/2026_11_27_seed_sample_listings.sql
 This seeds the sample products under the development PUPMarket Test Seller
 account. It is safe to run again without duplicating those samples.
 
+Then run this migration to enable transaction options, multiple listing
+photos, listing comments, and seller ratings on an existing database:
+
+database/migrations/2026_11_28_marketplace_features.sql
+
+Then run this migration to add threaded replies to listing comments:
+
+database/migrations/2026_11_28_comment_replies.sql
+
+Fresh databases created with database.sql or database/mysql_setup.sql already
+include these tables and columns. The API also checks for the feature schema
+when it runs.
+
 Create a Nexconn app in the Nexconn Console, then add its App Key, App Secret,
 and data-center region to the project-root .env file:
 
@@ -279,12 +292,15 @@ with their seller account, and the Contact Seller action opens a Nexconn
 direct chat. Product listings are loaded from the database, not browser
 localStorage.
 
-The product catalog uses server-side search, category filtering, sorting, and
-pagination. Signed-in users can manage their own listings from the My Listings
-page, including editing details or replacing a photo and deleting a listing.
-These actions are ownership-checked and use the site's CSRF protection.
-Signed-in users can report a listing or its seller. Moderators can review,
-dismiss, or mark reports as actioned from the Moderation page.
+The product catalog supports selling, trading, renting, and borrowing, along
+with server-side search, category and transaction filtering, sorting, and
+pagination. Listings support up to five JPG, PNG, or WEBP photos (2MB each).
+Signed-in users can manage their own listings from My Listings, including
+editing details or replacing photos and deleting listings. Students can comment on listings, reply to
+comment threads, and leave seller ratings with optional feedback. These
+actions use the site's CSRF protection. Signed-in users can also report a
+listing or seller; moderators can review, dismiss, or action reports from the
+Moderation page.
 
 
 WHY PHP INCLUDES ARE USED

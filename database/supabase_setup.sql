@@ -30,11 +30,41 @@ CREATE TABLE IF NOT EXISTS marketplace_listings (
     seller_user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     name VARCHAR(120) NOT NULL,
     price NUMERIC(10, 2) NOT NULL,
+    transaction_type VARCHAR(20) NOT NULL DEFAULT 'Selling',
     category VARCHAR(50) NOT NULL,
     item_condition VARCHAR(30) NOT NULL,
     description TEXT NOT NULL,
     image_path VARCHAR(255) NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS marketplace_listing_images (
+    image_id SERIAL PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES marketplace_listings(listing_id) ON DELETE CASCADE,
+    image_path VARCHAR(255) NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS marketplace_comments (
+    comment_id SERIAL PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES marketplace_listings(listing_id) ON DELETE CASCADE,
+    parent_comment_id INTEGER REFERENCES marketplace_comments(comment_id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    comment_text TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS marketplace_seller_ratings (
+    rating_id SERIAL PRIMARY KEY,
+    seller_user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    rater_user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    listing_id INTEGER DEFAULT NULL REFERENCES marketplace_listings(listing_id) ON DELETE SET NULL,
+    rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    review_text VARCHAR(500) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (seller_user_id, rater_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS marketplace_reports (

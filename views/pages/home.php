@@ -13,13 +13,12 @@
                 </span>
 
                 <h1 class="display-4 fw-bold">
-                    Where <span class="text-warning">Iskolars</span> Buy & Sell.
+                    Where <span class="text-warning">Iskolars</span> Find What They Need.
                 </h1>
 
                 <p class="lead mt-3">
-                    A simple marketplace made for PUP Biñan students.
-                    Find affordable school essentials, pre-loved items,
-                    and more within the campus community.
+                    Buy, sell, trade, rent, or borrow school essentials and
+                    pre-loved items within the PUP Biñan community.
                 </p>
 
                 <div class="mt-4">
@@ -37,12 +36,12 @@
                                 data-bs-toggle="modal"
                                 data-bs-target="#postItemModal">
                             <i class="bi bi-plus-circle"></i>
-                            Sell an Item
+                            Offer an Item
                         </button>
                     <?php else: ?>
                         <a class="btn btn-outline-light btn-lg" href="login.php">
                             <i class="bi bi-plus-circle"></i>
-                            Sign in to Sell
+                            Sign in to Post
                         </a>
                     <?php endif; ?>
 
@@ -178,12 +177,10 @@
 
             <div>
 
-                <h2 class="fw-bold mb-1">
-                    Featured Items
-                </h2>
+                <h2 class="fw-bold mb-1">Featured Items</h2>
 
                 <p class="text-muted mb-0">
-                    Some items posted by fellow students.
+                    Listings shared by fellow students.
                 </p>
 
             </div>
@@ -271,11 +268,11 @@
                         <i class="bi bi-hand-thumbs-up"></i>
                     </div>
 
-                    <h4>3. Meet & Buy</h4>
+                    <h4>3. Agree on the Details</h4>
 
                     <p class="text-muted">
-                        Arrange a safe meetup within
-                        the campus community.
+                        Discuss the price, trade, or loan terms and arrange
+                        a safe campus meetup.
                     </p>
 
                 </div>
@@ -289,89 +286,7 @@
 </section>
 
 
-<!-- ================= PRODUCT MODAL ================= -->
-
-<div class="modal fade" id="productModal">
-
-    <div class="modal-dialog modal-dialog-centered">
-
-        <div class="modal-content">
-
-            <div class="modal-header">
-
-                <h5 class="modal-title" id="productName">
-                    Product
-                </h5>
-
-                <button type="button"
-                        class="btn-close"
-                        data-bs-dismiss="modal">
-                </button>
-
-            </div>
-
-            <div class="modal-body product-modal-details">
-
-                <img id="productImage"
-                     src=""
-                     class="img-fluid product-modal-image"
-                     alt="Product image">
-
-                <p>
-                    <strong>Price:</strong>
-                    <span id="productPrice"></span>
-                </p>
-
-                <p>
-                    <strong>Category:</strong>
-                    <span id="productCategory"></span>
-                </p>
-
-                <p>
-                    <strong>Condition:</strong>
-                    <span id="productCondition"></span>
-                </p>
-
-                <p>
-                    <strong>Description:</strong>
-                    <span id="productDescription"></span>
-                </p>
-
-                <p>
-                    <strong>Seller:</strong>
-                    <span id="productSeller"></span>
-                </p>
-
-            </div>
-
-            <div class="modal-footer">
-
-                <button
-                    type="button"
-                    class="btn btn-pup"
-                    id="contactSellerBtn"
-                    data-authenticated="<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>">
-
-                    <i class="bi bi-chat"></i>
-                    Chat with Seller
-
-                </button>
-                <button type="button"
-                        class="btn btn-outline-danger"
-                        id="reportListingBtn"
-                        data-authenticated="<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>">
-                    <i class="bi bi-flag"></i>
-                    Report
-                </button>
-                <p id="sellerChatStatus" class="small text-muted mb-0" aria-live="polite"></p>
-
-            </div>
-
-        </div>
-
-    </div>
-
-</div>
+<?php require VIEWS_PATH . "/partials/product_modal.php"; ?>
 
 <?php require VIEWS_PATH . "/partials/report_modal.php"; ?>
 

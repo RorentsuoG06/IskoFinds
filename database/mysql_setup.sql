@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS marketplace_listings (
     seller_user_id INT NOT NULL,
     name VARCHAR(120) NOT NULL,
     price DECIMAL(10, 2) NOT NULL,
+    transaction_type VARCHAR(20) NOT NULL DEFAULT 'Selling',
     category VARCHAR(50) NOT NULL,
     item_condition VARCHAR(20) NOT NULL,
     description TEXT NOT NULL,
@@ -86,8 +87,56 @@ CREATE TABLE IF NOT EXISTS marketplace_listings (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_marketplace_listings_created (created_at),
     INDEX idx_marketplace_listings_seller (seller_user_id),
+    INDEX idx_marketplace_listings_tx_type (transaction_type),
     CONSTRAINT fk_marketplace_listings_seller
         FOREIGN KEY (seller_user_id) REFERENCES users(user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS marketplace_listing_images (
+    image_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    listing_id INT UNSIGNED NOT NULL,
+    image_path VARCHAR(255) NOT NULL,
+    sort_order INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_marketplace_listing_images_listing (listing_id, sort_order),
+    CONSTRAINT fk_marketplace_listing_images_listing
+        FOREIGN KEY (listing_id) REFERENCES marketplace_listings(listing_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS marketplace_comments (
+    comment_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    listing_id INT UNSIGNED NOT NULL,
+    parent_comment_id BIGINT UNSIGNED NULL,
+    user_id INT NOT NULL,
+    comment_text TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_marketplace_comments_listing (listing_id, created_at),
+    INDEX idx_marketplace_comments_parent (listing_id, parent_comment_id, created_at),
+    CONSTRAINT fk_marketplace_comments_listing
+        FOREIGN KEY (listing_id) REFERENCES marketplace_listings(listing_id) ON DELETE CASCADE,
+    CONSTRAINT fk_marketplace_comments_parent
+        FOREIGN KEY (parent_comment_id) REFERENCES marketplace_comments(comment_id) ON DELETE CASCADE,
+    CONSTRAINT fk_marketplace_comments_user
+        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS marketplace_seller_ratings (
+    rating_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    seller_user_id INT NOT NULL,
+    rater_user_id INT NOT NULL,
+    listing_id INT UNSIGNED NULL,
+    rating TINYINT UNSIGNED NOT NULL,
+    review_text VARCHAR(500) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_marketplace_seller_rater (seller_user_id, rater_user_id),
+    INDEX idx_marketplace_seller_ratings_seller (seller_user_id, created_at),
+    CONSTRAINT fk_marketplace_seller_ratings_seller
+        FOREIGN KEY (seller_user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    CONSTRAINT fk_marketplace_seller_ratings_rater
+        FOREIGN KEY (rater_user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    CONSTRAINT fk_marketplace_seller_ratings_listing
+        FOREIGN KEY (listing_id) REFERENCES marketplace_listings(listing_id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS marketplace_reports (

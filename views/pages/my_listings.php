@@ -86,6 +86,27 @@
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-sm-6">
+                            <label class="form-label" for="editListingTransactionType">Transaction Option</label>
+                            <select class="form-select" id="editListingTransactionType" name="transaction_type" required>
+                                <option value="Selling">Sell</option>
+                                <option value="Trading">Trade / Swap</option>
+                                <option value="Renting">Rent</option>
+                                <option value="Borrowing">Borrow / Lend</option>
+                            </select>
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label" for="editListingPrice">Price</label>
+                            <input class="form-control"
+                                   type="number"
+                                   id="editListingPrice"
+                                   name="price"
+                                   min="0"
+                                   step="0.01"
+                                   required>
+                        </div>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-sm-6">
                             <label class="form-label" for="editListingCategory">Category</label>
                             <select class="form-select" id="editListingCategory" name="category" required>
                                 <option value="Books">Books</option>
@@ -96,24 +117,14 @@
                             </select>
                         </div>
                         <div class="col-sm-6">
-                            <label class="form-label" for="editListingPrice">Price</label>
-                            <input class="form-control"
-                                   type="number"
-                                   id="editListingPrice"
-                                   name="price"
-                                   min="0.01"
-                                   step="0.01"
-                                   required>
+                            <label class="form-label" for="editListingCondition">Condition</label>
+                            <select class="form-select" id="editListingCondition" name="condition" required>
+                                <option value="New">New</option>
+                                <option value="Like New">Like New</option>
+                                <option value="Good">Good</option>
+                                <option value="Fair">Fair</option>
+                            </select>
                         </div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="editListingCondition">Condition</label>
-                        <select class="form-select" id="editListingCondition" name="condition" required>
-                            <option value="New">New</option>
-                            <option value="Like New">Like New</option>
-                            <option value="Good">Good</option>
-                            <option value="Fair">Fair</option>
-                        </select>
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="editListingDescription">Description</label>
@@ -125,13 +136,14 @@
                                   required></textarea>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label" for="editListingImage">Replace Photo (optional)</label>
+                        <label class="form-label" for="editListingImage">Replace Photos (optional, up to 5)</label>
                         <input class="form-control"
                                type="file"
                                id="editListingImage"
-                               name="image"
-                               accept="image/jpeg,image/png,image/webp">
-                        <div class="form-text">Leave blank to keep the current photo. JPG, PNG, or WEBP up to 2MB.</div>
+                               name="images[]"
+                               accept="image/jpeg,image/png,image/webp"
+                               multiple>
+                        <div class="form-text">Leave blank to keep the current photos. JPG, PNG, or WEBP up to 2MB each.</div>
                     </div>
                 </div>
                 <div class="modal-footer">
