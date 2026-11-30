@@ -213,7 +213,7 @@
         <div class="text-center mb-5">
 
             <h2 class="fw-bold">
-                How PUPMarket Works
+                How IskoFinds Works
             </h2>
 
         </div>

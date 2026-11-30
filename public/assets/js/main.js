@@ -35,6 +35,8 @@
 
         const image = document.createElement("img");
         image.className = "product-image";
+        image.loading = "lazy";
+        image.decoding = "async";
         image.alt = product.name;
         image.src = product.image || "images/no-image.jpg";
         image.addEventListener("error", function useFallback() {
@@ -299,7 +301,7 @@
         const avatar = document.createElement("span");
         avatar.className = "listing-comment__avatar";
         avatar.setAttribute("aria-hidden", "true");
-        avatar.textContent = String(comment.authorName || "PUPMarket")
+        avatar.textContent = String(comment.authorName || "IskoFinds")
             .trim()
             .split(/\s+/)
             .slice(0, 2)
@@ -588,7 +590,7 @@
             } else if (!product.listingId) {
                 contactSellerButton.innerHTML = '<i class="bi bi-chat"></i> Chat Unavailable';
                 if (sellerChatStatus) {
-                    sellerChatStatus.textContent = "This demo item is not linked to a PUPMarket seller account.";
+                    sellerChatStatus.textContent = "This demo item is not linked to a IskoFinds seller account.";
                 }
             } else if (!isAuthenticated) {
                 contactSellerButton.innerHTML = '<i class="bi bi-box-arrow-in-right"></i> Sign In to Chat';
@@ -795,7 +797,7 @@
                 return;
             }
             if (!window.confirm(
-                "Send a transaction request to this seller? This records an agreement only; PUPMarket will not process payment."
+                "Send a transaction request to this seller? This records an agreement only; IskoFinds will not process payment."
             )) {
                 return;
             }
@@ -1931,7 +1933,7 @@
         receiptNote.className = "small text-muted mb-0 mt-3";
         receiptNote.textContent = transaction.status === "completed"
             ? "This receipt records the parties’ completion confirmations; it is not proof of payment."
-            : "No payment is processed or held by PUPMarket.";
+            : "No payment is processed or held by IskoFinds.";
         body.append(receiptNote);
         card.append(body);
         column.append(card);

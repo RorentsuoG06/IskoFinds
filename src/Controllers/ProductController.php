@@ -11,7 +11,7 @@ class ProductController extends Controller
     public function index(): void
     {
         $this->view("pages/products", [
-            "pageTitle" => "Products | PUPMarket",
+            "pageTitle" => "Products | IskoFinds",
             "currentPage" => "products",
         ]);
     }
@@ -21,7 +21,7 @@ class ProductController extends Controller
         Session::requireAuth("login.php");
 
         $this->view("pages/my_listings", [
-            "pageTitle" => "My Listings | PUPMarket",
+            "pageTitle" => "My Listings | IskoFinds",
             "currentPage" => "my_listings",
             "csrfToken" => Session::csrfToken(),
         ]);

@@ -10,7 +10,7 @@ class AboutController extends Controller
     public function index(): void
     {
         $this->view("pages/about", [
-            "pageTitle" => "About | PUPMarket",
+            "pageTitle" => "About | IskoFinds",
             "currentPage" => "about",
         ]);
     }

@@ -30,7 +30,7 @@ class ContactController extends Controller
         }
 
         $this->view("pages/contact", [
-            "pageTitle" => "Contact | PUPMarket",
+            "pageTitle" => "Contact | IskoFinds",
             "currentPage" => "contact",
             "message" => $message,
             "messageType" => $messageType,

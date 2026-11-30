@@ -10,7 +10,7 @@
          id="transactionsApp"
          data-csrf-token="<?= htmlspecialchars($csrfToken) ?>">
         <div class="alert alert-info" role="note">
-            PUPMarket records transaction agreements and completion confirmations. It does not process payments.
+            IskoFinds records transaction agreements and completion confirmations. It does not process payments.
         </div>
         <p id="transactionsStatus" class="alert d-none" role="status" aria-live="polite"></p>
         <div id="transactionsEmpty" class="text-center py-5 d-none">

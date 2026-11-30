@@ -619,17 +619,17 @@ if (appElement && statusElement) {
                 reqUserProfiles: getUserProfiles,
                 reqGroupProfiles: async (groupIds) => groupIds.map((groupId) => ({
                     groupId,
-                    name: "PUPMarket group",
+                    name: "IskoFinds group",
                     memberCount: 0
                 })),
                 reqSystemProfiles: async (systemIds) => systemIds.map((systemId) => ({
                     systemId,
-                    name: "PUPMarket"
+                    name: "IskoFinds"
                 })),
                 reqGroupMembers: async () => [],
                 getDefaultUserProfile: (userId) => ({
                     userId,
-                    name: "PUPMarket Student"
+                    name: "IskoFinds Student"
                 })
             }
         });

@@ -41,7 +41,7 @@ class Router
 
         if ($handler === null) {
             http_response_code(404);
-            $pageTitle = "404 Not Found | PUPMarket";
+            $pageTitle = "404 Not Found | IskoFinds";
             $currentPage = "";
             require VIEWS_PATH . "/layouts/header.php";
             require VIEWS_PATH . "/errors/404.php";

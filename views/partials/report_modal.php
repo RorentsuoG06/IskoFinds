@@ -13,7 +13,7 @@
                 <input type="hidden" name="listing_id">
                 <div class="modal-body">
                     <p class="text-muted small">
-                        Reports are reviewed by PUPMarket moderators. Please provide accurate information.
+                        Reports are reviewed by IskoFinds moderators. Please provide accurate information.
                     </p>
                     <div class="mb-3">
                         <label class="form-label" for="reportTargetType">What are you reporting?</label>

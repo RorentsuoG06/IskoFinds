@@ -1,7 +1,7 @@
-PUPMARKET PHP + MYSQL SETUP
+ISKOFINDS PHP + MYSQL SETUP
 ============================
 
-This version converts the PUPMarket pages into PHP pages and includes a
+This version converts the IskoFinds pages into PHP pages and includes a
 responsive visual design and modular product JavaScript features.
 
 REQUIREMENTS
@@ -14,7 +14,7 @@ REQUIREMENTS
 
 PROJECT STRUCTURE
 -----------------
-PUPMarket_PHP/
+IskoFinds_PHP/
 │
 ├── index.php
 ├── products.php
@@ -46,18 +46,18 @@ PUPMarket_PHP/
 │   └── script.js
 │
 └── images/
-    └── your existing PUPMarket images
+    └── your existing IskoFinds images
 
 
 STEP 1 - PUT THE PROJECT IN XAMPP
 ---------------------------------
-Copy the PUPMarket_PHP folder to:
+Copy the IskoFinds_PHP folder to:
 
 C:\xampp\htdocs\
 
 Your final location should be:
 
-C:\xampp\htdocs\PUPMarket_PHP\
+C:\xampp\htdocs\IskoFinds_PHP\
 
 
 STEP 2 - START XAMPP
@@ -115,7 +115,7 @@ Then run:
 
 database/migrations/2026_11_27_seed_sample_listings.sql
 
-This seeds the sample products under the development PUPMarket Test Seller
+This seeds the sample products under the development IskoFinds Test Seller
 account. It is safe to run again without duplicating those samples.
 
 Then run this migration to enable transaction options, multiple listing
@@ -182,7 +182,7 @@ STEP 5 - KEEP YOUR IMAGES
 -------------------------
 Copy your existing images folder into:
 
-PUPMarket_PHP/images/
+IskoFinds_PHP/images/
 
 The current JavaScript expects these files:
 
@@ -203,7 +203,7 @@ STEP 6 - KEEP THE PROJECT CSS AND JAVASCRIPT
 --------------------------------------------
 Keep the project's css/style.css file in:
 
-PUPMarket_PHP/css/style.css
+IskoFinds_PHP/css/style.css
 
 The PHP files continue to use:
 
@@ -219,7 +219,7 @@ Do NOT open index.php by double-clicking it.
 
 Use Apache through a browser:
 
-http://localhost/PUPMarket_PHP/
+http://localhost/IskoFinds_PHP/
 
 
 TESTING
@@ -229,7 +229,7 @@ A. REGISTER
 
 Open:
 
-http://localhost/PUPMarket_PHP/register.php
+http://localhost/IskoFinds_PHP/register.php
 
 Create a test account.
 
@@ -251,7 +251,7 @@ B. LOGIN
 
 Open:
 
-http://localhost/PUPMarket_PHP/login.php
+http://localhost/IskoFinds_PHP/login.php
 
 Use your registered @iskolarngbayan.pup.edu.ph email and password.
 
@@ -281,7 +281,7 @@ D. CONTACT FORM
 
 Open:
 
-http://localhost/PUPMarket_PHP/contact.php
+http://localhost/IskoFinds_PHP/contact.php
 
 Submit an inquiry.
 
@@ -294,7 +294,7 @@ The submitted inquiry should appear in the table.
 
 IMPORTANT NOTE ABOUT PRODUCTS AND CHAT
 --------------------------------------
-The sample products are stored in MySQL under the development PUPMarket Test
+The sample products are stored in MySQL under the development IskoFinds Test
 Seller account. Listings posted by signed-in users are also saved in MySQL
 with their seller account, and the Contact Seller action opens a Nexconn
 direct chat. Product listings are loaded from the database, not browser
