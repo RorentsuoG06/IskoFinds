@@ -24,7 +24,7 @@ if (!isset($currentPage)) {
           href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
     <link rel="stylesheet"
-          href="assets/css/custom.css?v=16">
+          href="assets/css/custom.css?v=17">
 </head>
 <body>
 
@@ -69,6 +69,15 @@ if (!isset($currentPage)) {
                         <a class="nav-link <?= $currentPage === 'my_listings' ? 'active' : '' ?>"
                            href="my_listings.php">
                             My Listings
+                        </a>
+                    </li>
+                <?php endif; ?>
+
+                <?php if (isset($_SESSION['user_id'])): ?>
+                    <li class="nav-item">
+                        <a class="nav-link <?= $currentPage === 'transactions' ? 'active' : '' ?>"
+                           href="transactions.php">
+                            Transactions
                         </a>
                     </li>
                 <?php endif; ?>

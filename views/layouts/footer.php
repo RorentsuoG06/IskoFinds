@@ -32,7 +32,7 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="assets/js/main.js?v=14"></script>
+<script src="assets/js/main.js?v=16"></script>
 <script src="assets/js/reports.js?v=1"></script>
 
 </body>

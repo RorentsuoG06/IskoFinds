@@ -513,6 +513,7 @@
         const modalElement = document.getElementById("productModal");
         const contactSellerButton = document.getElementById("contactSellerBtn");
         const reportListingButton = document.getElementById("reportListingBtn");
+        const requestTransactionButton = document.getElementById("requestTransactionBtn");
         const sellerChatStatus = document.getElementById("sellerChatStatus");
 
         if (!productName || !productPrice || !productCategory || !productCondition ||
@@ -546,6 +547,32 @@
         }
         loadSellerRatings(product);
         loadListingComments(product);
+
+        const transactionRequestStatus = document.getElementById("transactionRequestStatus");
+        setFeatureStatus(transactionRequestStatus, "");
+        if (requestTransactionButton) {
+            const isAuthenticated = requestTransactionButton.dataset.authenticated === "true";
+            requestTransactionButton.dataset.listingId = product.listingId || "";
+            requestTransactionButton.disabled = !product.listingId || Boolean(product.isOwnListing);
+            if (product.isOwnListing) {
+                requestTransactionButton.innerHTML = '<i class="bi bi-person-check"></i> Your Listing';
+            } else if (product.transactionsEnabled === false) {
+                requestTransactionButton.innerHTML = '<i class="bi bi-exclamation-circle"></i> Transactions Not Set Up';
+                requestTransactionButton.disabled = true;
+                setFeatureStatus(
+                    transactionRequestStatus,
+                    "Apply the marketplace transaction migration to enable transaction requests.",
+                    true
+                );
+            } else if (!product.listingId) {
+                requestTransactionButton.innerHTML = '<i class="bi bi-receipt"></i> Request Unavailable';
+            } else if (!isAuthenticated) {
+                requestTransactionButton.innerHTML = '<i class="bi bi-box-arrow-in-right"></i> Sign In to Request';
+                requestTransactionButton.disabled = false;
+            } else {
+                requestTransactionButton.innerHTML = '<i class="bi bi-receipt"></i> Request Transaction';
+            }
+        }
 
         if (contactSellerButton) {
             const isAuthenticated = contactSellerButton.dataset.authenticated === "true";
@@ -751,6 +778,47 @@
             }
 
             window.location.href = `chats.php?product=${encodeURIComponent(listingId)}`;
+        });
+
+        document.getElementById("requestTransactionBtn")?.addEventListener("click", async function () {
+            const button = document.getElementById("requestTransactionBtn");
+            const status = document.getElementById("transactionRequestStatus");
+            const listingId = button?.dataset.listingId;
+            if (!listingId || button?.disabled) {
+                return;
+            }
+            if (button.dataset.authenticated !== "true") {
+                window.location.href = "login.php";
+                return;
+            }
+            if (!activeProduct || activeProduct.isOwnListing) {
+                return;
+            }
+            if (!window.confirm(
+                "Send a transaction request to this seller? This records an agreement only; PUPMarket will not process payment."
+            )) {
+                return;
+            }
+
+            button.disabled = true;
+            setFeatureStatus(status, "Sending your request…");
+            const formData = new FormData();
+            formData.set("action", "create");
+            formData.set("listing_id", listingId);
+            try {
+                const result = await requestFeatureJson("api/transactions.php", {
+                    method: "POST",
+                    headers: { "X-CSRF-Token": button.dataset.csrfToken || "" },
+                    body: formData
+                });
+                button.innerHTML = '<i class="bi bi-check-circle"></i> Request Sent';
+                setFeatureStatus(status, result.message || "Transaction request sent.");
+                await loadProducts(productPage);
+            } catch (error) {
+                console.error("Transaction request could not be sent.", error);
+                button.disabled = false;
+                setFeatureStatus(status, error.message || "Unable to send the request.", true);
+            }
         });
 
         document.querySelectorAll("#sellerStarPicker [data-star]").forEach(function (button) {
@@ -1675,10 +1743,284 @@
         });
     }
 
+    function transactionStatusLabel(status) {
+        return {
+            pending: "Awaiting seller",
+            accepted: "Accepted",
+            declined: "Declined",
+            cancelled: "Cancelled",
+            completed: "Completed"
+        }[status] || status;
+    }
+
+    function transactionDate(value) {
+        if (!value) {
+            return "—";
+        }
+        const date = new Date(String(value).replace(" ", "T") + (String(value).endsWith("Z") ? "" : "Z"));
+        return Number.isNaN(date.getTime())
+            ? String(value)
+            : date.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" });
+    }
+
+    function transactionPrice(transaction) {
+        if (Number(transaction.price) > 0) {
+            return Number(transaction.price).toLocaleString("en-PH", {
+                style: "currency",
+                currency: "PHP",
+                minimumFractionDigits: 2
+            });
+        }
+        return transaction.transactionType === "Trading"
+            ? "No cash amount listed"
+            : transaction.transactionType === "Borrowing"
+                ? "No fee listed"
+                : "No amount listed";
+    }
+
+    function appendTransactionDetail(container, label, value) {
+        const detail = document.createElement("div");
+        detail.className = "col-sm-6";
+        const labelElement = document.createElement("div");
+        labelElement.className = "small text-muted";
+        labelElement.textContent = label;
+        const valueElement = document.createElement("div");
+        valueElement.className = "fw-semibold text-break";
+        valueElement.textContent = value;
+        detail.append(labelElement, valueElement);
+        container.append(detail);
+    }
+
+    function createTransactionAction(label, action, transaction, csrfToken, onUpdated, variant) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `btn btn-sm ${variant}`;
+        button.textContent = label;
+        button.addEventListener("click", async function () {
+            button.disabled = true;
+            const formData = new FormData();
+            formData.set("action", action);
+            formData.set("transaction_id", String(transaction.transactionId));
+            try {
+                const result = await requestFeatureJson("api/transactions.php", {
+                    method: "POST",
+                    headers: { "X-CSRF-Token": csrfToken },
+                    body: formData
+                });
+                await onUpdated(result.message);
+            } catch (error) {
+                console.error("Transaction could not be updated.", error);
+                window.alert(error.message || "Unable to update this transaction.");
+                button.disabled = false;
+            }
+        });
+        return button;
+    }
+
+    function renderTransaction(transaction, csrfToken, onUpdated) {
+        const column = document.createElement("div");
+        column.className = "col-12";
+        const card = document.createElement("article");
+        card.className = "card transaction-card";
+        card.dataset.transactionId = String(transaction.transactionId);
+
+        const body = document.createElement("div");
+        body.className = "card-body p-4";
+        const heading = document.createElement("div");
+        heading.className = "d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3";
+        const titleGroup = document.createElement("div");
+        const title = document.createElement("h2");
+        title.className = "h5 fw-bold mb-1";
+        title.textContent = transaction.listingName;
+        const reference = document.createElement("div");
+        reference.className = "small text-muted";
+        reference.textContent = transaction.status === "completed"
+            ? `Digital receipt · Transaction #${transaction.transactionId}`
+            : `Transaction #${transaction.transactionId}`;
+        titleGroup.append(title, reference);
+        const status = document.createElement("span");
+        const statusStyle = {
+            pending: "text-bg-warning",
+            accepted: "text-bg-primary",
+            declined: "text-bg-secondary",
+            cancelled: "text-bg-secondary",
+            completed: "text-bg-success"
+        }[transaction.status] || "text-bg-secondary";
+        status.className = `badge ${statusStyle}`;
+        status.textContent = transactionStatusLabel(transaction.status);
+        heading.append(titleGroup, status);
+
+        const details = document.createElement("div");
+        details.className = "row g-3";
+        appendTransactionDetail(details, "Transaction type", transaction.transactionType);
+        appendTransactionDetail(details, "Listed amount", transactionPrice(transaction));
+        appendTransactionDetail(
+            details,
+            "Buyer",
+            `${transaction.buyerName} (@${transaction.buyerUsername})`
+        );
+        appendTransactionDetail(
+            details,
+            "Seller",
+            `${transaction.sellerName} (@${transaction.sellerUsername})`
+        );
+        appendTransactionDetail(details, "Requested", transactionDate(transaction.createdAt));
+        if (transaction.acceptedAt) {
+            appendTransactionDetail(details, "Accepted", transactionDate(transaction.acceptedAt));
+        }
+        if (transaction.completedAt) {
+            appendTransactionDetail(details, "Completed", transactionDate(transaction.completedAt));
+        }
+        body.append(heading, details);
+
+        const actions = document.createElement("div");
+        actions.className = "d-flex flex-wrap align-items-center gap-2 mt-4 no-print";
+        const buyerConfirmed = Boolean(transaction.buyerConfirmedAt);
+        const sellerConfirmed = Boolean(transaction.sellerConfirmedAt);
+        if (transaction.status === "pending" && transaction.viewerRole === "seller") {
+            actions.append(
+                createTransactionAction("Accept", "accept", transaction, csrfToken, onUpdated, "btn-success"),
+                createTransactionAction("Decline", "decline", transaction, csrfToken, onUpdated, "btn-outline-secondary")
+            );
+        } else if (transaction.status === "pending" && transaction.viewerRole === "buyer") {
+            actions.append(
+                createTransactionAction("Cancel request", "cancel", transaction, csrfToken, onUpdated, "btn-outline-secondary")
+            );
+        } else if (transaction.status === "accepted") {
+            const confirmation = document.createElement("span");
+            confirmation.className = "small text-muted";
+            confirmation.textContent =
+                `Buyer ${buyerConfirmed ? "confirmed" : "has not confirmed"} · ` +
+                `Seller ${sellerConfirmed ? "confirmed" : "has not confirmed"}`;
+            actions.append(confirmation);
+            const viewerConfirmed = transaction.viewerRole === "buyer" ? buyerConfirmed : sellerConfirmed;
+            if (!viewerConfirmed) {
+                actions.append(
+                    createTransactionAction(
+                        "Confirm completion",
+                        "confirm_completion",
+                        transaction,
+                        csrfToken,
+                        onUpdated,
+                        "btn-pup"
+                    )
+                );
+            }
+        } else if (transaction.status === "completed") {
+            const printButton = document.createElement("button");
+            printButton.type = "button";
+            printButton.className = "btn btn-sm btn-outline-pup";
+            printButton.innerHTML = '<i class="bi bi-printer"></i> Print / Save receipt';
+            printButton.addEventListener("click", function () {
+                card.dataset.printing = "true";
+                document.body.classList.add("printing-transaction-receipt");
+                const cleanup = function () {
+                    card.removeAttribute("data-printing");
+                    document.body.classList.remove("printing-transaction-receipt");
+                };
+                window.addEventListener("afterprint", cleanup, { once: true });
+                window.print();
+                window.setTimeout(cleanup, 1000);
+            });
+            actions.append(printButton);
+        }
+        if (actions.childElementCount > 0) {
+            body.append(actions);
+        }
+        const receiptNote = document.createElement("p");
+        receiptNote.className = "small text-muted mb-0 mt-3";
+        receiptNote.textContent = transaction.status === "completed"
+            ? "This receipt records the parties’ completion confirmations; it is not proof of payment."
+            : "No payment is processed or held by PUPMarket.";
+        body.append(receiptNote);
+        card.append(body);
+        column.append(card);
+        return column;
+    }
+
+    function setupTransactionsPage() {
+        const app = document.getElementById("transactionsApp");
+        if (!app) {
+            return;
+        }
+        const list = document.getElementById("transactionsList");
+        const empty = document.getElementById("transactionsEmpty");
+        const status = document.getElementById("transactionsStatus");
+        const pagination = document.getElementById("transactionsPagination");
+        const pageStatus = document.getElementById("transactionsPageStatus");
+        const previousButton = document.getElementById("transactionsPrevious");
+        const nextButton = document.getElementById("transactionsNext");
+        let currentPage = 1;
+        let totalPages = 1;
+
+        async function loadTransactions(page = 1, message = "") {
+            list.replaceChildren();
+            empty.classList.add("d-none");
+            setFeatureStatus(status, "Loading your transactions…");
+            try {
+                const result = await requestFeatureJson(`api/transactions.php?page=${page}`, {
+                    headers: { "Accept": "application/json" }
+                });
+                if (!Array.isArray(result.transactions) || !result.pagination) {
+                    throw new Error("The transaction history response was invalid.");
+                }
+                currentPage = Number(result.pagination.page);
+                totalPages = Number(result.pagination.totalPages);
+                if (result.transactions.length === 0) {
+                    empty.classList.remove("d-none");
+                } else {
+                    result.transactions.forEach((transaction) => {
+                        list.append(
+                            renderTransaction(
+                                transaction,
+                                app.dataset.csrfToken || "",
+                                async (updatedMessage) => loadTransactions(currentPage, updatedMessage)
+                            )
+                        );
+                    });
+                }
+                pagination?.classList.toggle("d-none", totalPages <= 1);
+                if (pageStatus) {
+                    pageStatus.textContent =
+                        `Page ${currentPage} of ${totalPages} · ${Number(result.pagination.total)} transactions`;
+                }
+                if (previousButton) {
+                    previousButton.disabled = currentPage <= 1;
+                }
+                if (nextButton) {
+                    nextButton.disabled = currentPage >= totalPages;
+                }
+                setFeatureStatus(status, message);
+            } catch (error) {
+                console.error("Transaction history could not be loaded.", error);
+                pagination?.classList.add("d-none");
+                setFeatureStatus(
+                    status,
+                    error.message || "Unable to load transaction history.",
+                    true
+                );
+            }
+        }
+
+        previousButton?.addEventListener("click", function () {
+            if (currentPage > 1) {
+                loadTransactions(currentPage - 1);
+            }
+        });
+        nextButton?.addEventListener("click", function () {
+            if (currentPage < totalPages) {
+                loadTransactions(currentPage + 1);
+            }
+        });
+
+        loadTransactions();
+    }
+
     document.addEventListener("DOMContentLoaded", function () {
         setupProductFeatures();
         setupItemListing();
         setupMyListings();
+        setupTransactionsPage();
         setupAuthForms();
         setupAuthTabAnimation();
         setupLoginHeroAnimation();
