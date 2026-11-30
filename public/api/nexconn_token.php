@@ -3,6 +3,8 @@ require_once __DIR__ . "/../../config/environment.php";
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/NexconnService.php";
+require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/ChatSafetyService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 header("Cache-Control: no-store, private");
@@ -140,6 +142,15 @@ if ($listingId !== null) {
     if ((int) $peerUserId === $userId) {
         appdb_close($conn);
         nexconnJsonResponse(422, ["success" => false, "message" => "You cannot start a chat with yourself."]);
+    }
+
+    ensureChatSafetySchema($conn);
+    if (isChatBlockedBetween($conn, $userId, (int) $peerUserId)) {
+        appdb_close($conn);
+        nexconnJsonResponse(403, [
+            "success" => false,
+            "message" => "You cannot message this user because one of you has blocked the other."
+        ]);
     }
 
     $peerNexconnId = nexconnUserId($conn, (int) $peerUserId);

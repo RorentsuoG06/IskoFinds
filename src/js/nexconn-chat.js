@@ -3,6 +3,7 @@ import {
     ConnectionStatus,
     ConnectionStatusHandler,
     DirectChannelIdentifier,
+    MessageHandler,
     NCEngine
 } from "@nexconn/chat";
 import { NCChatUIApplication } from "@nexconn/chatui";
@@ -13,7 +14,18 @@ const statusElement = document.getElementById("nexconnChatStatus");
 if (appElement && statusElement) {
     const csrfToken = appElement.dataset.csrfToken || "";
     const listingId = Number.parseInt(appElement.dataset.productId || "", 10);
+    const blockToggleBtn = document.getElementById("chatBlockToggleBtn");
+    const blockedCountEl = document.getElementById("chatBlockedCount");
+    const blockedListEl = document.getElementById("blockedUsersList");
+    const blockedModalStatusEl = document.getElementById("blockedUsersModalStatus");
+    const safetyBannerEl = document.getElementById("nexconnSafetyBanner");
     let chatApp = null;
+    let activePeerNexconnId = "";
+    let blockedUsersList = [];
+    const blockedNexconnIds = new Set();
+    const blockedByNexconnIds = new Set();
+    let profanityRules = { high: [], medium: [], low: [] };
+    let safetyBannerTimer = null;
     const channelListNotReadyCode = 39005;
     const themedShadowRoots = new WeakSet();
     const chatThemeObservers = [];
@@ -109,6 +121,308 @@ if (appElement && statusElement) {
         statusElement.dataset.state = state;
     }
 
+    function showSafetyBanner(message, variant = "warning", autoHideMs = 0) {
+        if (!safetyBannerEl) {
+            return;
+        }
+        if (safetyBannerTimer) {
+            window.clearTimeout(safetyBannerTimer);
+            safetyBannerTimer = null;
+        }
+        safetyBannerEl.textContent = message;
+        safetyBannerEl.className = `alert alert-${variant} chat-safety-banner`;
+        if (autoHideMs > 0) {
+            safetyBannerTimer = window.setTimeout(() => {
+                safetyBannerEl.classList.add("d-none");
+            }, autoHideMs);
+        }
+    }
+
+    function hideSafetyBanner() {
+        if (!safetyBannerEl) {
+            return;
+        }
+        if (safetyBannerTimer) {
+            window.clearTimeout(safetyBannerTimer);
+            safetyBannerTimer = null;
+        }
+        safetyBannerEl.classList.add("d-none");
+        safetyBannerEl.textContent = "";
+    }
+
+    function normalizeForProfanityCheck(text) {
+        return String(text || "")
+            .toLowerCase()
+            .replace(/@/g, "a")
+            .replace(/0/g, "o")
+            .replace(/1/g, "i")
+            .replace(/3/g, "e")
+            .replace(/4/g, "a")
+            .replace(/5/g, "s")
+            .replace(/\$/g, "s")
+            .replace(/7/g, "t")
+            .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+
+    function matchesProfanityRulesLocally(text) {
+        const raw = String(text || "").toLowerCase().trim();
+        const norm = normalizeForProfanityCheck(text);
+        if (!raw && !norm) {
+            return false;
+        }
+        for (const level of ["high", "medium", "low"]) {
+            const words = Array.isArray(profanityRules[level]) ? profanityRules[level] : [];
+            for (const word of words) {
+                const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const re = new RegExp(`\\b${escaped}\\b`, "i");
+                if (re.test(raw) || (norm && re.test(norm))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function extractMessageText(messageOrParams) {
+        if (!messageOrParams || typeof messageOrParams !== "object") {
+            return "";
+        }
+        const content = messageOrParams.content;
+        if (typeof content === "string") {
+            return content;
+        }
+        if (content && typeof content === "object") {
+            if (typeof content.content === "string") {
+                return content.content;
+            }
+            if (typeof content.text === "string") {
+                return content.text;
+            }
+        }
+        if (typeof messageOrParams.text === "string") {
+            return messageOrParams.text;
+        }
+        return "";
+    }
+
+    function syncComposerLock(rootNode, locked) {
+        if (!rootNode) {
+            return;
+        }
+        const walk = (el) => {
+            const sr = el.shadowRoot;
+            if (sr) {
+                sr.querySelectorAll("textarea, [contenteditable='true'], .nc-input-send-button").forEach((inputEl) => {
+                    if (inputEl.matches("textarea")) {
+                        inputEl.disabled = locked;
+                        inputEl.placeholder = locked
+                            ? "Messaging is disabled because this user is blocked."
+                            : "";
+                    } else if (inputEl.matches("[contenteditable='true']")) {
+                        inputEl.setAttribute("contenteditable", locked ? "false" : "true");
+                    } else {
+                        inputEl.style.pointerEvents = locked ? "none" : "";
+                        inputEl.style.opacity = locked ? "0.45" : "";
+                    }
+                });
+                sr.querySelectorAll("*").forEach(walk);
+            }
+        };
+        walk(rootNode);
+    }
+
+    function updateBlockUI() {
+        const isBlockedByMe = activePeerNexconnId !== "" && blockedNexconnIds.has(activePeerNexconnId);
+        const isBlockedByPeer = activePeerNexconnId !== "" && blockedByNexconnIds.has(activePeerNexconnId);
+        const isEitherBlocked = isBlockedByMe || isBlockedByPeer;
+
+        if (blockToggleBtn) {
+            if (activePeerNexconnId) {
+                blockToggleBtn.classList.remove("d-none");
+                blockToggleBtn.textContent = isBlockedByMe ? "Unblock User" : "Block User";
+                blockToggleBtn.className = isBlockedByMe
+                    ? "btn btn-sm btn-outline-secondary"
+                    : "btn btn-sm btn-outline-danger";
+            } else {
+                blockToggleBtn.classList.add("d-none");
+            }
+        }
+
+        appElement.classList.toggle("is-chat-blocked", isEitherBlocked);
+        syncComposerLock(appElement.querySelector("nc-chat-ui-app-provider"), isEitherBlocked);
+
+        if (isBlockedByMe) {
+            showSafetyBanner("You have blocked this user. Unblock them to send or receive messages.", "danger");
+        } else if (isBlockedByPeer) {
+            showSafetyBanner("You cannot message this user because they have blocked you.", "danger");
+        } else if (safetyBannerEl && safetyBannerEl.classList.contains("alert-danger")) {
+            hideSafetyBanner();
+        }
+    }
+
+    function renderBlockedUsersModal() {
+        if (blockedCountEl) {
+            blockedCountEl.textContent = String(blockedUsersList.length);
+        }
+        if (!blockedListEl) {
+            return;
+        }
+        blockedListEl.replaceChildren();
+        if (blockedUsersList.length === 0) {
+            const empty = document.createElement("p");
+            empty.className = "text-muted small mb-0";
+            empty.textContent = "You have not blocked any users.";
+            blockedListEl.append(empty);
+            return;
+        }
+
+        for (const user of blockedUsersList) {
+            const row = document.createElement("div");
+            row.className = "blocked-user-row";
+
+            const info = document.createElement("div");
+            const name = document.createElement("div");
+            name.className = "fw-semibold small";
+            name.textContent = user.fullName || user.username || "Student";
+            const meta = document.createElement("div");
+            meta.className = "text-muted small";
+            meta.textContent = `@${user.username} · Blocked ${user.createdAt}`;
+            info.append(name, meta);
+
+            const unblockBtn = document.createElement("button");
+            unblockBtn.type = "button";
+            unblockBtn.className = "btn btn-sm btn-outline-pup";
+            unblockBtn.textContent = "Unblock";
+            unblockBtn.addEventListener("click", async () => {
+                unblockBtn.disabled = true;
+                try {
+                    await toggleBlockUser({
+                        blockedUserId: user.userId,
+                        peerNexconnId: user.nexconnUserId,
+                        shouldBlock: false
+                    });
+                } finally {
+                    unblockBtn.disabled = false;
+                }
+            });
+
+            row.append(info, unblockBtn);
+            blockedListEl.append(row);
+        }
+    }
+
+    function applySafetyState(payload) {
+        blockedUsersList = Array.isArray(payload.blockedUsers) ? payload.blockedUsers : [];
+        blockedNexconnIds.clear();
+        for (const u of blockedUsersList) {
+            if (u.nexconnUserId) {
+                blockedNexconnIds.add(u.nexconnUserId);
+            }
+        }
+        blockedByNexconnIds.clear();
+        if (Array.isArray(payload.blockedByNexconnIds)) {
+            for (const id of payload.blockedByNexconnIds) {
+                if (id) {
+                    blockedByNexconnIds.add(id);
+                }
+            }
+        }
+        if (payload.rules && typeof payload.rules === "object") {
+            profanityRules = payload.rules;
+        }
+        renderBlockedUsersModal();
+        updateBlockUI();
+    }
+
+    async function loadSafetyStatus() {
+        try {
+            const payload = await requestJson("api/chat_safety.php?action=status", {
+                headers: { "Accept": "application/json" }
+            });
+            applySafetyState(payload);
+        } catch (error) {
+            console.warn("Unable to load chat safety status.", error);
+        }
+    }
+
+    async function toggleBlockUser({ blockedUserId = null, peerNexconnId = "", shouldBlock = true }) {
+        const body = {
+            action: shouldBlock ? "block" : "unblock"
+        };
+        if (blockedUserId) {
+            body.blocked_user_id = blockedUserId;
+        }
+        if (peerNexconnId) {
+            body.peer_nexconn_id = peerNexconnId;
+        }
+
+        const payload = await requestJson("api/chat_safety.php", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrfToken
+            },
+            body: JSON.stringify(body)
+        });
+
+        if (peerNexconnId) {
+            try {
+                if (shouldBlock && typeof NCEngine.addToBlacklist === "function") {
+                    await NCEngine.addToBlacklist(peerNexconnId);
+                } else if (!shouldBlock && typeof NCEngine.removeFromBlacklist === "function") {
+                    await NCEngine.removeFromBlacklist(peerNexconnId);
+                }
+            } catch (err) {
+                console.warn("Nexconn blacklist sync failed; local block still active.", err);
+            }
+        }
+
+        applySafetyState({
+            blockedUsers: payload.blockedUsers || [],
+            blockedByNexconnIds: [...blockedByNexconnIds],
+            rules: profanityRules
+        });
+
+        if (blockedModalStatusEl) {
+            blockedModalStatusEl.textContent = payload.message || "";
+            blockedModalStatusEl.classList.remove("d-none");
+        }
+    }
+
+    async function checkAndFlagMessage({ text, peerNexconnId = "", channelId = "", direction = "outgoing" }) {
+        if (!text || !matchesProfanityRulesLocally(text)) {
+            return;
+        }
+        try {
+            const result = await requestJson("api/chat_safety.php", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrfToken
+                },
+                body: JSON.stringify({
+                    action: "flag_check",
+                    message_text: text,
+                    peer_nexconn_id: peerNexconnId,
+                    channel_id: channelId,
+                    direction
+                })
+            });
+            if (result.flagged) {
+                const matchedText = Array.isArray(result.matched) ? result.matched.join(", ") : "";
+                showSafetyBanner(
+                    `Auto-flagged (${result.severity} severity): A ${direction} message matched monitored keywords (${matchedText}) and was logged for moderation review.`,
+                    "warning",
+                    8000
+                );
+            }
+        } catch (error) {
+            console.warn("Chat auto-flagging check failed.", error);
+        }
+    }
+
     function installChatTheme(element) {
         const shadowRoot = element.shadowRoot;
         if (!shadowRoot || themedShadowRoots.has(shadowRoot)) {
@@ -180,6 +494,8 @@ if (appElement && statusElement) {
 
     async function startChat() {
         setStatus("Connecting to Nexconn…", "loading");
+
+        await loadSafetyStatus();
 
         const requestBody = {};
         if (Number.isInteger(listingId) && listingId > 0) {
@@ -299,9 +615,30 @@ if (appElement && statusElement) {
             updateUnreadSummary();
             updateIdleStatus();
         });
-        chatApp.addEventListener("CHANNEL_SELECTED", () => {
+        chatApp.addEventListener("CHANNEL_SELECTED", ({ data }) => {
             conversationSelected = true;
+            const model = data?.model;
+            activePeerNexconnId = String(
+                model?.channelId || model?.channelIdentifier?.channelId || ""
+            );
+            updateBlockUI();
             setStatus("Conversation opened. Messages appear here.", "connected");
+        });
+        chatApp.addEventListener("MESSAGE_WILL_SEND", ({ data }) => {
+            const peerId = String(data?.channelIdentifier?.channelId || activePeerNexconnId || "");
+            if (peerId && (blockedNexconnIds.has(peerId) || blockedByNexconnIds.has(peerId))) {
+                showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
+                return;
+            }
+            const text = extractMessageText(data?.params);
+            if (text) {
+                void checkAndFlagMessage({
+                    text,
+                    peerNexconnId: peerId,
+                    channelId: peerId,
+                    direction: "outgoing"
+                });
+            }
         });
 
         chatApp.setMessageBubbleConfig({
@@ -323,6 +660,32 @@ if (appElement && statusElement) {
         chatRoot.className = "nexconn-chat-root";
         appElement.replaceChildren(chatRoot);
         installChatTheme(chatRoot);
+
+        NCEngine.addMessageHandler(
+            "pupmarket-safety-handler",
+            new MessageHandler({
+                onMessageReceived({ messages }) {
+                    if (!Array.isArray(messages)) {
+                        return;
+                    }
+                    for (const msg of messages) {
+                        const senderId = String(msg?.senderUserId || msg?.channelId || "");
+                        if (senderId && blockedNexconnIds.has(senderId)) {
+                            continue;
+                        }
+                        const text = extractMessageText(msg);
+                        if (text) {
+                            void checkAndFlagMessage({
+                                text,
+                                peerNexconnId: senderId,
+                                channelId: String(msg?.channelId || senderId),
+                                direction: "incoming"
+                            });
+                        }
+                    }
+                }
+            })
+        );
 
         NCEngine.addConnectionStatusHandler(
             "pupmarket-chat-status",
@@ -353,11 +716,39 @@ if (appElement && statusElement) {
                     "error"
                 );
             } else {
+                activePeerNexconnId = session.peer.userId;
+                updateBlockUI();
                 setStatus("Conversation opened. You can message the seller here.", "connected");
             }
         } else {
             updateIdleStatus();
         }
+    }
+
+    if (blockToggleBtn) {
+        blockToggleBtn.addEventListener("click", async () => {
+            if (!activePeerNexconnId) {
+                return;
+            }
+            const currentlyBlocked = blockedNexconnIds.has(activePeerNexconnId);
+            if (!currentlyBlocked && !window.confirm("Block this user from messaging you?")) {
+                return;
+            }
+            blockToggleBtn.disabled = true;
+            try {
+                await toggleBlockUser({
+                    peerNexconnId: activePeerNexconnId,
+                    shouldBlock: !currentlyBlocked
+                });
+            } catch (error) {
+                showSafetyBanner(
+                    error instanceof Error ? error.message : "Unable to update block status.",
+                    "danger"
+                );
+            } finally {
+                blockToggleBtn.disabled = false;
+            }
+        });
     }
 
     startChat().catch((error) => {
@@ -372,5 +763,6 @@ if (appElement && statusElement) {
         chatThemeObservers.forEach((observer) => observer.disconnect());
         chatApp?.destroy();
         NCEngine.removeConnectionStatusHandler("pupmarket-chat-status");
+        NCEngine.removeMessageHandler("pupmarket-safety-handler");
     }, { once: true });
 }
