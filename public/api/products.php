@@ -44,6 +44,50 @@ function removeUploadedProductImage(string $imagePath): void
     }
 }
 
+function productsTransactionSchemaReady(AppDatabaseConnection $conn): ?bool
+{
+    $isPostgres = $conn->driver() === "pgsql";
+    $stmt = appdb_prepare(
+        $conn,
+        $isPostgres
+            ? "SELECT to_regclass('public.marketplace_transactions') IS NOT NULL AS available"
+            : "SHOW TABLES LIKE ?"
+    );
+    if (!$stmt) {
+        error_log("Unable to prepare marketplace transaction schema check.");
+        return null;
+    }
+
+    if (!$isPostgres) {
+        $tableName = "marketplace_transactions";
+        appdb_stmt_bind_param($stmt, "s", $tableName);
+    }
+    if (!appdb_stmt_execute($stmt)) {
+        error_log("Unable to check marketplace transaction schema: " . appdb_stmt_error($stmt));
+        appdb_stmt_close($stmt);
+        return null;
+    }
+
+    if ($isPostgres) {
+        $result = appdb_stmt_get_result($stmt);
+        $row = $result ? appdb_fetch_assoc($result) : null;
+        if ($result) {
+            appdb_free_result($result);
+        }
+        appdb_stmt_close($stmt);
+        if ($row === null || !array_key_exists("available", $row)) {
+            error_log("Unable to read marketplace transaction schema status.");
+            return null;
+        }
+        return in_array($row["available"], [true, 1, "1", "t", "true"], true);
+    }
+
+    appdb_stmt_store_result($stmt);
+    $ready = appdb_stmt_num_rows($stmt) > 0;
+    appdb_stmt_close($stmt);
+    return $ready;
+}
+
 /**
  * Normalizes $_FILES["images"] (multi-upload) or $_FILES["image"] (single upload)
  * into a flat list of file arrays.
@@ -184,6 +228,12 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         productsJsonResponse(401, ["success" => false, "message" => "Sign in to view your listings."]);
     }
 
+    $transactionsEnabled = productsTransactionSchemaReady($conn);
+    if ($transactionsEnabled === null) {
+        appdb_close($conn);
+        productsJsonResponse(500, ["success" => false, "message" => "Unable to verify transaction setup."]);
+    }
+
     $search = trim((string) ($_GET["q"] ?? ""));
     $category = trim((string) ($_GET["category"] ?? "all"));
     $transactionType = trim((string) ($_GET["transaction_type"] ?? "all"));
@@ -218,6 +268,20 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $filters = [];
     $filterParams = [];
     $filterTypes = "";
+    if (!$mineOnly && $transactionsEnabled) {
+        $filters[] = "NOT EXISTS (
+            SELECT 1
+            FROM marketplace_transactions AS transaction_record
+            WHERE transaction_record.listing_id = l.listing_id
+              AND (
+                  transaction_record.status IN ('pending', 'accepted')
+                  OR (
+                      transaction_record.status = 'completed'
+                      AND transaction_record.transaction_type IN ('Selling', 'Trading')
+                  )
+              )
+        )";
+    }
     if ($mineOnly) {
         $filters[] = "l.seller_user_id = ?";
         $filterParams[] = $viewerId;
@@ -271,10 +335,10 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $queryParams = array_merge($filterParams, [$perPage, $offset]);
     $queryTypes = $filterTypes . "ii";
     $query = "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
-                     l.transaction_type AS transactionType, l.category,
+                     l.transaction_type AS transaction_type, l.category,
                      l.item_condition, l.description,
                      l.image_path AS image, u.full_name AS seller,
-                     u.nexconn_user_id AS sellerUserId"
+                     u.nexconn_user_id AS seller_nexconn_id"
         . $fromSql . $whereSql .
         " ORDER BY " . $sortOptions[$sort] . " LIMIT ? OFFSET ?";
     $listStmt = appdb_prepare($conn, $query);
@@ -330,7 +394,8 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $listing["sellerId"] = $sid;
         $listing["price"] = (float) $listing["price"];
         $listing["condition"] = (string) $listing["item_condition"];
-        $listing["transactionType"] = (string) ($listing["transactionType"] ?: "Selling");
+        $listing["transactionType"] = (string) ($listing["transaction_type"] ?: "Selling");
+        $listing["sellerUserId"] = $listing["seller_nexconn_id"];
         $listing["images"] = $gallery;
         $listing["sellerRatingAvg"] = $ratingInfo["avg"];
         $listing["sellerRatingCount"] = $ratingInfo["count"];
@@ -339,7 +404,14 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             !$listing["isOwnListing"] &&
             is_string($listing["sellerUserId"]) &&
             preg_match('/^[a-f0-9]{32}$/', $listing["sellerUserId"]) === 1;
-        unset($listing["listing_id"], $listing["seller_user_id"], $listing["item_condition"]);
+        $listing["transactionsEnabled"] = $transactionsEnabled;
+        unset(
+            $listing["listing_id"],
+            $listing["seller_user_id"],
+            $listing["item_condition"],
+            $listing["transaction_type"],
+            $listing["seller_nexconn_id"]
+        );
         $listing["isServerListing"] = true;
         $listings[] = $listing;
     }
@@ -347,6 +419,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     appdb_close($conn);
     productsJsonResponse(200, [
         "success" => true,
+        "transactionsEnabled" => $transactionsEnabled,
         "products" => $listings,
         "pagination" => [
             "page" => $page,

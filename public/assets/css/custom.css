@@ -2513,3 +2513,30 @@ nc-chat-ui-app-provider {
         font-size: 0.68rem;
     }
 }
+
+@media print {
+    @page {
+        margin: 18mm;
+    }
+
+    body.printing-transaction-receipt * {
+        visibility: hidden !important;
+    }
+
+    body.printing-transaction-receipt .transaction-card[data-printing="true"],
+    body.printing-transaction-receipt .transaction-card[data-printing="true"] * {
+        visibility: visible !important;
+    }
+
+    body.printing-transaction-receipt .transaction-card[data-printing="true"] {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        border: 0;
+        box-shadow: none;
+    }
+
+    body.printing-transaction-receipt .transaction-card .no-print {
+        display: none !important;
+    }
+}

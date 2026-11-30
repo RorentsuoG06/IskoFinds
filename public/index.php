@@ -12,6 +12,7 @@ use App\Controllers\AuthController;
 use App\Controllers\ProfileController;
 use App\Controllers\ChatController;
 use App\Controllers\ModerationController;
+use App\Controllers\TransactionController;
 
 $router = new Router();
 
@@ -26,6 +27,7 @@ $router->get("/contact", ContactController::class, "index");
 $router->post("/contact", ContactController::class, "submit");
 $router->get("/profile", ProfileController::class, "index");
 $router->get("/chats", ChatController::class, "index");
+$router->get("/transactions", TransactionController::class, "index");
 $router->get("/moderation", ModerationController::class, "index");
 
 // Auth
