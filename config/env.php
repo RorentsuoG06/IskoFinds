@@ -43,7 +43,7 @@ if (!function_exists("loadEnvFile")) {
 
     function env(string $key, ?string $default = null): ?string
     {
-        $val = $_ENV[$key] ?? getenv($key);
+        $val = $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
         if ($val === false || $val === null) {
             return $default;
         }
