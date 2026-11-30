@@ -1,8 +1,8 @@
 PUPMARKET PHP + MYSQL SETUP
 ============================
 
-This version converts the current PUPMarket static pages into PHP pages
-while keeping the existing visual design and product JavaScript features.
+This version converts the PUPMarket pages into PHP pages and includes a
+responsive visual design and modular product JavaScript features.
 
 REQUIREMENTS
 ------------
@@ -89,22 +89,76 @@ users
 inquiries
 
 
-STEP 4 - CHECK DATABASE CONNECTION
-----------------------------------
-Open:
+STEP 3A - ENABLE ACCOUNT-LINKED LISTINGS AND NEXCONN CHAT
+---------------------------------------------------------
+After creating the database, run:
 
-config/database.php
+database/migrations/2026_11_27_nexconn_marketplace_chat.sql
 
-Default XAMPP settings are:
+Run this migration once after creating the database. It adds Nexconn
+identities to users and creates the marketplace_listings table used for
+account-owned listings and seller chat links.
 
-$host = "localhost";
-$username = "root";
-$password = "";
-$dbname = "db_pupmarket";
+Then run:
 
-The project uses MySQLi (mysqli_connect, prepared statements, and mysqli queries) to match the PHP/MySQL approach demonstrated in class.
+database/migrations/2026_11_27_marketplace_reports.sql
 
-If your MySQL has a password, place it in $password.
+This adds listing/seller reports, the moderation queue, and the admin flag.
+Promote a trusted account in phpMyAdmin's SQL tab:
+
+UPDATE users SET is_admin = 1 WHERE username = 'your_admin_username';
+
+Only grant this to trusted moderators. The Reports page is available in the
+navbar only to accounts with this flag.
+
+Then run:
+
+database/migrations/2026_11_27_seed_sample_listings.sql
+
+This seeds the sample products under the development PUPMarket Test Seller
+account. It is safe to run again without duplicating those samples.
+
+Then run this migration to enable transaction options, multiple listing
+photos, listing comments, and seller ratings on an existing database:
+
+database/migrations/2026_11_28_marketplace_features.sql
+
+Then run this migration to add threaded replies to listing comments:
+
+database/migrations/2026_11_28_comment_replies.sql
+
+Fresh databases created with database.sql or database/mysql_setup.sql already
+include these tables and columns. The API also checks for the feature schema
+when it runs.
+
+Create a Nexconn app in the Nexconn Console, then add its App Key, App Secret,
+and data-center region to the project-root .env file:
+
+NEXCONN_APP_KEY=your_app_key
+NEXCONN_APP_SECRET=your_app_secret
+NEXCONN_REGION=SG
+
+Use the region matching the app's Nexconn data center (SG, NA, or SA). The App
+Secret is used only by PHP on the server and must never be put in JavaScript.
+If you change the data center, use the matching client region supported by the
+Nexconn SDK.
+
+Install the JavaScript packages and build the browser chat bundle from the
+project root:
+
+npm install
+npm run build:chat
+
+Make sure Apache can write product images under public/uploads/products.
+
+
+STEP 4 - CONFIGURE THE DATABASE CONNECTION
+------------------------------------------
+Set database connection values in the project-root .env file. The default
+XAMPP configuration uses MySQL; Supabase uses PostgreSQL. Do not put database
+credentials in browser code or commit .env.
+
+The app uses PDO prepared statements for either database driver.
 
 
 STEP 5 - KEEP YOUR IMAGES
@@ -128,21 +182,50 @@ cookie.jpg
 no-image.jpg
 
 
-STEP 6 - KEEP YOUR CURRENT CSS
-------------------------------
-IMPORTANT:
+SUPABASE POSTGRESQL
+-------------------
+The application can use PostgreSQL through PDO. Before switching from MySQL:
 
-Your existing css/style.css controls the current PUPMarket design.
+1. Back up the MySQL database and migrate its data to Supabase.
+2. For a new project with no data to import, run database/supabase_setup.sql
+   in the Supabase SQL Editor. If you already ran an earlier PUPMarket
+   Supabase schema, back up the project and run
+   database/migrations/2026_11_30_upgrade_supabase_schema.sql instead. If your
+   MySQL migration tool creates PostgreSQL tables, do not run either script
+   first; compare the imported schema with database/supabase_setup.sql and
+   adjust any differences.
+3. Ensure the PHP runtime has pdo_pgsql enabled. XAMPP's php.ini is normally
+   C:\xampp\php\php.ini; restart Apache after changing extensions.
+4. Set these values in the project-root .env, including your database
+   password. Never commit .env or expose the password in browser code:
 
-Keep your current style.css file in:
+   DB_CONNECTION=pgsql
+   SUPABASE_DB_HOST=db.yptpvypllllhuhgqjekh.supabase.co
+   SUPABASE_DB_PORT=5432
+   SUPABASE_DB_NAME=postgres
+   SUPABASE_DB_USER=postgres
+   SUPABASE_DB_PASS=your_database_password
+   SUPABASE_DB_SSLMODE=require
+
+The PostgreSQL schema is not automatically migrated from MySQL. Keep the
+MySQL backup until the Supabase data and application flows have been verified.
+To promote a trusted moderator in PostgreSQL, run:
+
+   UPDATE users SET is_admin = TRUE WHERE username = 'your_admin_username';
+
+
+STEP 6 - KEEP THE PROJECT CSS AND JAVASCRIPT
+--------------------------------------------
+Keep the project's css/style.css file in:
 
 PUPMarket_PHP/css/style.css
-
-The PHP conversion does not require a redesign.
 
 The PHP files continue to use:
 
 css/style.css
+
+The browser behavior is consolidated in js/script.js. It initializes only the
+features present on the current page.
 
 
 STEP 7 - OPEN THE WEBSITE
@@ -173,6 +256,11 @@ The account should appear there.
 
 The password is stored as a password hash.
 
+Registration requires an @iskolarngbayan.pup.edu.ph email and a password of
+at least 6 characters. The OTP block is a UI preview only; it does not send
+email or verify the entered code, so it must not be treated as student
+verification.
+
 
 B. LOGIN
 
@@ -180,7 +268,7 @@ Open:
 
 http://localhost/PUPMarket_PHP/login.php
 
-Use the registered username/email and password.
+Use your registered @iskolarngbayan.pup.edu.ph email and password.
 
 After successful login, you will be redirected to:
 
@@ -219,20 +307,23 @@ db_pupmarket -> inquiries
 The submitted inquiry should appear in the table.
 
 
-IMPORTANT NOTE ABOUT PRODUCTS
------------------------------
-The current Post an Item feature remains frontend/localStorage based,
-because the professor's three listed requirements specifically require
-database POST/query functionality for:
+IMPORTANT NOTE ABOUT PRODUCTS AND CHAT
+--------------------------------------
+The sample products are stored in the configured database under the
+development PUPMarket Test Seller account. Listings posted by signed-in users
+are also saved there with their seller account, and the Contact Seller action
+opens a Nexconn direct chat. Product listings are loaded from the database,
+not browser localStorage.
 
-1. Contact Us
-2. Register
-3. Login
-
-Products can be converted to MySQL in a later phase if required.
-
-The existing product search, filter, sort, modal, local images, and
-frontend Post an Item behavior are preserved.
+The product catalog supports selling, trading, renting, and borrowing, along
+with server-side search, category and transaction filtering, sorting, and
+pagination. Listings support up to five JPG, PNG, or WEBP photos (2MB each).
+Signed-in users can manage their own listings from My Listings, including
+editing details or replacing photos and deleting listings. Students can comment on listings, reply to
+comment threads, and leave seller ratings with optional feedback. These
+actions use the site's CSRF protection. Signed-in users can also report a
+listing or seller; moderators can review, dismiss, or action reports from the
+Moderation page.
 
 
 WHY PHP INCLUDES ARE USED
@@ -277,14 +368,14 @@ The forms use the same basic structure demonstrated in class:
         ↓
 $_POST values
         ↓
-mysqli connection
+PDO connection
         ↓
 SQL query
         ↓
-MySQL database
+configured database
 
 Contact form -> process_contact.php -> INSERT into inquiries
 Register form -> process_register.php -> INSERT into users
 Login form -> process_login.php -> SELECT from users -> $_SESSION
 
-Prepared statements are used with MySQLi so form values are handled safely while still following the mysqli approach taught in class.
+Prepared statements are used so form values are handled safely.

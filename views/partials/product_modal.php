@@ -1,0 +1,183 @@
+<!-- ================= PRODUCT DETAIL MODAL ================= -->
+
+<div class="modal fade" id="productModal" tabindex="-1" aria-labelledby="productName" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header product-modal__header">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <div>
+                        <span class="product-modal__eyebrow">PUPMARKET LISTING</span>
+                        <div class="d-flex align-items-center gap-2 flex-wrap mt-1">
+                            <h5 class="modal-title mb-0" id="productName">Product</h5>
+                            <span class="badge tx-badge" id="productTransactionBadge">For Sale</span>
+                        </div>
+                    </div>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+
+            <div class="modal-body product-modal-details">
+                <div class="row g-4">
+                    <div class="col-md-6">
+                        <div class="product-gallery-main">
+                            <img id="productImage"
+                                 src=""
+                                 class="img-fluid product-modal-image mb-0"
+                                 alt="Product image">
+                        </div>
+                        <div id="productImageThumbnails" class="product-gallery-thumbs d-none mt-3"></div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="product-modal__summary">
+                            <span class="product-modal__eyebrow">LISTING PRICE / TERMS</span>
+                            <p class="product-modal__price mb-3" id="productPrice"></p>
+                            <div class="d-flex flex-wrap gap-2">
+                                <span class="product-detail-chip">
+                                    <i class="bi bi-tag"></i> <span id="productCategory"></span>
+                                </span>
+                                <span class="product-detail-chip">
+                                    <i class="bi bi-stars"></i> <span id="productCondition"></span>
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="product-description-card mt-3">
+                            <span class="product-modal__eyebrow">ABOUT THIS ITEM</span>
+                            <p class="mb-0 mt-2" id="productDescription"></p>
+                        </div>
+
+                        <div class="seller-info-box mt-3">
+                            <div class="seller-info-box__icon" aria-hidden="true">
+                                <i class="bi bi-person"></i>
+                            </div>
+                            <div class="flex-grow-1">
+                                <span class="product-modal__eyebrow">LISTED BY</span>
+                                <strong class="d-block mt-1" id="productSeller"></strong>
+                            </div>
+                            <div id="productSellerRating" class="seller-rating-pill small"></div>
+                        </div>
+
+                        <div class="product-modal__trust-note mt-3">
+                            <i class="bi bi-shield-check" aria-hidden="true"></i>
+                            <span>Agree on a safe campus meetup and confirm the item details with the owner.</span>
+                        </div>
+                    </div>
+                </div>
+
+                <section id="sellerRatingSection" class="product-community-section mt-4">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                        <h6 class="fw-bold mb-0">
+                            <i class="bi bi-star-fill text-warning me-1"></i>
+                            Seller ratings
+                        </h6>
+                        <span class="small text-muted" id="sellerRatingMeta"></span>
+                    </div>
+
+                    <?php if (isset($_SESSION["user_id"])): ?>
+                        <form id="sellerRatingForm"
+                              class="seller-rating-form p-3 rounded-3 border mb-3 d-none"
+                              data-csrf-token="<?= htmlspecialchars(csrfToken()) ?>">
+                            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                                <span class="small fw-semibold">Rate this seller:</span>
+                                <div class="star-picker" id="sellerStarPicker" role="radiogroup" aria-label="Seller rating">
+                                    <?php for ($s = 1; $s <= 5; $s++): ?>
+                                        <button type="button"
+                                                class="star-picker__btn"
+                                                role="radio"
+                                                aria-checked="false"
+                                                data-star="<?= $s ?>"
+                                                aria-label="Rate <?= $s ?> star<?= $s > 1 ? 's' : '' ?>">
+                                            <i class="bi bi-star"></i>
+                                        </button>
+                                    <?php endfor; ?>
+                                </div>
+                            </div>
+                            <div class="input-group input-group-sm">
+                                <input type="text"
+                                       class="form-control"
+                                       id="sellerReviewInput"
+                                       maxlength="500"
+                                       placeholder="Optional feedback (e.g. Fast meetup, trustworthy)...">
+                                <button type="submit" class="btn btn-pup">Save Rating</button>
+                            </div>
+                            <div id="sellerRatingStatus" class="small mt-2 d-none" role="status"></div>
+                        </form>
+                    <?php else: ?>
+                        <p class="small text-muted mb-2">
+                            <a href="login.php" class="text-decoration-underline">Sign in</a> to rate this seller.
+                        </p>
+                    <?php endif; ?>
+
+                    <div id="sellerReviewsList" class="seller-reviews-list"></div>
+                </section>
+
+                <section id="listingCommentsSection" class="product-community-section mt-4">
+                    <div class="listing-discussion__heading mb-3">
+                        <div class="listing-discussion__icon" aria-hidden="true">
+                            <i class="bi bi-chat-square-text"></i>
+                        </div>
+                        <div class="flex-grow-1">
+                            <div class="d-flex align-items-center flex-wrap gap-2">
+                                <h6 class="fw-bold mb-0">Questions &amp; discussion</h6>
+                                <span id="listingCommentCount" class="listing-discussion__count">0 posts</span>
+                            </div>
+                            <p class="small text-muted mb-0 mt-1">Ask the owner about condition, availability, or meetup details.</p>
+                        </div>
+                    </div>
+
+                    <div id="listingCommentsList" class="listing-comments-list mb-3"></div>
+
+                    <?php if (isset($_SESSION["user_id"])): ?>
+                        <form id="listingCommentForm"
+                              class="listing-comment-composer"
+                              data-csrf-token="<?= htmlspecialchars(csrfToken()) ?>">
+                            <div class="listing-comment-composer__avatar" aria-hidden="true">
+                                <i class="bi bi-person"></i>
+                            </div>
+                            <div class="listing-comment-composer__body">
+                                <label class="form-label small fw-semibold mb-2" for="listingCommentInput">Join the conversation</label>
+                                <textarea class="form-control"
+                                          id="listingCommentInput"
+                                          maxlength="1000"
+                                          rows="2"
+                                          placeholder="Ask a question or share a helpful detail..."
+                                          required></textarea>
+                                <div class="listing-comment-composer__footer">
+                                    <span class="small text-muted">Keep it kind and relevant to this listing.</span>
+                                    <button type="submit" class="btn btn-pup">
+                                        <i class="bi bi-send"></i> Post
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="listingCommentStatus" class="small mt-2 d-none" role="status"></div>
+                        </form>
+                    <?php else: ?>
+                        <div class="listing-discussion__signin">
+                            <i class="bi bi-chat-dots" aria-hidden="true"></i>
+                            <span>Have a question? <a href="login.php">Sign in to join the discussion.</a></span>
+                        </div>
+                    <?php endif; ?>
+                </section>
+            </div>
+
+            <div class="modal-footer product-modal__footer">
+                <button type="button"
+                        class="btn btn-pup product-modal__primary-action"
+                        id="contactSellerBtn"
+                        data-authenticated="<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>">
+                    <i class="bi bi-chat"></i>
+                    Chat with Seller
+                </button>
+                <button type="button"
+                        class="btn btn-outline-danger"
+                        id="reportListingBtn"
+                        data-authenticated="<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>">
+                    <i class="bi bi-flag"></i>
+                    Report
+                </button>
+                <p id="sellerChatStatus" class="small text-muted mb-0" aria-live="polite"></p>
+            </div>
+        </div>
+    </div>
+</div>
