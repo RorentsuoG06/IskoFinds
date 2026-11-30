@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../config/database.php";
+require_once __DIR__ . "/../../src/Services/StorageService.php";
 
 requireAuth("../login.php");
 
@@ -84,27 +85,25 @@ if (isset($_FILES["avatar"]) && $_FILES["avatar"]["error"] !== UPLOAD_ERR_NO_FIL
         exit;
     }
 
-    $uploadDir = dirname(__DIR__) . "/uploads/avatars";
-    if (!is_dir($uploadDir)) {
-        mkdir($uploadDir, 0755, true);
-    }
+    $saved = storageUploadImage(
+        $file["tmp_name"],
+        $mimeType,
+        $allowedTypes[$mimeType],
+        "avatars",
+        "avatar_" . $userId . "_" . bin2hex(random_bytes(8)),
+        400
+    );
 
-    $filename = "avatar_" . $userId . "_" . bin2hex(random_bytes(8)) . "." . $allowedTypes[$mimeType];
-    $destination = $uploadDir . "/" . $filename;
-
-    if (!move_uploaded_file($file["tmp_name"], $destination)) {
+    if ($saved === null) {
         appdb_close($conn);
         header("Location: ../profile.php?status=failed");
         exit;
     }
 
-    $newAvatarPath = "uploads/avatars/" . $filename;
+    $newAvatarPath = $saved["url"];
 
     if (!empty($currentAvatar)) {
-        $oldFile = dirname(__DIR__) . "/" . $currentAvatar;
-        if (is_file($oldFile)) {
-            @unlink($oldFile);
-        }
+        storageDeleteImage((string) $currentAvatar);
     }
 }
 

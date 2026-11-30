@@ -270,6 +270,23 @@ To promote a trusted moderator in PostgreSQL, run:
    UPDATE users SET is_admin = TRUE WHERE username = 'your_admin_username';
 
 
+VERCEL DEPLOYMENT
+-----------------
+1. In the Supabase SQL Editor, run:
+   - database/supabase_setup.sql (or 2026_11_30_upgrade_supabase_schema.sql)
+   - database/migrations/2026_11_30_chat_safety_supabase.sql
+   - database/migrations/2026_11_30_marketplace_transactions.sql
+   - database/migrations/2026_11_30_vercel_php_sessions.sql
+2. In Supabase Storage, create a public bucket named `pupmarket-uploads`.
+3. In Vercel Project Settings -> Environment Variables, add:
+   - DB_CONNECTION=pgsql
+   - SUPABASE_DB_HOST, SUPABASE_DB_PORT, SUPABASE_DB_NAME, SUPABASE_DB_USER, SUPABASE_DB_PASSWORD, SUPABASE_DB_SSLMODE=require
+   - SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET=pupmarket-uploads
+   - NEXCONN_APP_KEY, NEXCONN_APP_SECRET, NEXCONN_REGION
+   - RESEND_API_KEY, RESEND_FROM_EMAIL
+4. Push to GitHub and import the repository in Vercel. `vercel.json` and `api/index.php` handle routing, `DatabaseSessionHandler` stores PHP sessions in `php_sessions`, and `StorageService` uploads compressed WebP images to Supabase Storage.
+
+
 STEP 6 - FRONTEND CSS AND JAVASCRIPT
 ------------------------------------
 Styles and scripts are served from:

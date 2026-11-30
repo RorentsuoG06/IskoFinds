@@ -4,6 +4,19 @@
 function ensureSessionStarted(): void
 {
     if (session_status() === PHP_SESSION_NONE) {
+        if (!class_exists("\\App\\Core\\DatabaseSessionHandler")) {
+            $dbFile = __DIR__ . "/../Core/Database.php";
+            $handlerFile = __DIR__ . "/../Core/DatabaseSessionHandler.php";
+            if (is_file($dbFile)) {
+                require_once $dbFile;
+            }
+            if (is_file($handlerFile)) {
+                require_once $handlerFile;
+            }
+        }
+        if (class_exists("\\App\\Core\\DatabaseSessionHandler")) {
+            \App\Core\DatabaseSessionHandler::registerIfNeeded();
+        }
         session_start();
     }
 }

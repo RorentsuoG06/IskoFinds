@@ -8,6 +8,7 @@ class Session
     public static function start(): void
     {
         if (session_status() === PHP_SESSION_NONE) {
+            DatabaseSessionHandler::registerIfNeeded();
             session_start();
         }
     }
