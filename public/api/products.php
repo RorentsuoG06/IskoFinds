@@ -325,21 +325,31 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         }
         $ratingInfo = $ratingsMap[$sid] ?? ["avg" => null, "count" => 0];
 
+        $txType = $listing["transactionType"] ?? $listing["transactiontype"] ?? "Selling";
+        $sellerNexconnId = $listing["sellerUserId"] ?? $listing["selleruserid"] ?? null;
+
         $listing["id"] = "market-" . $lid;
         $listing["listingId"] = $lid;
         $listing["sellerId"] = $sid;
         $listing["price"] = (float) $listing["price"];
         $listing["condition"] = (string) $listing["item_condition"];
-        $listing["transactionType"] = (string) ($listing["transactionType"] ?: "Selling");
+        $listing["transactionType"] = (string) ($txType ?: "Selling");
+        $listing["sellerUserId"] = $sellerNexconnId;
         $listing["images"] = $gallery;
         $listing["sellerRatingAvg"] = $ratingInfo["avg"];
         $listing["sellerRatingCount"] = $ratingInfo["count"];
         $listing["isOwnListing"] = $viewerId > 0 && $sid === $viewerId;
         $listing["canContactSeller"] = $viewerId > 0 &&
             !$listing["isOwnListing"] &&
-            is_string($listing["sellerUserId"]) &&
-            preg_match('/^[a-f0-9]{32}$/', $listing["sellerUserId"]) === 1;
-        unset($listing["listing_id"], $listing["seller_user_id"], $listing["item_condition"]);
+            is_string($sellerNexconnId) &&
+            preg_match('/^[a-f0-9]{32}$/', $sellerNexconnId) === 1;
+        unset(
+            $listing["listing_id"],
+            $listing["seller_user_id"],
+            $listing["item_condition"],
+            $listing["transactiontype"],
+            $listing["selleruserid"]
+        );
         $listing["isServerListing"] = true;
         $listings[] = $listing;
     }

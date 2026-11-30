@@ -65,10 +65,20 @@ class Session
 
     public static function isAdmin(): bool
     {
+        if (!self::isAuthenticated()) {
+            return false;
+        }
         if (function_exists("isAdmin")) {
             return isAdmin();
         }
-        return false;
+
+        static $adminStatusByUser = [];
+        $userId = (int) $_SESSION["user_id"];
+        if (!array_key_exists($userId, $adminStatusByUser)) {
+            $adminStatusByUser[$userId] = (new \App\Models\User())->isAdmin($userId);
+        }
+
+        return $adminStatusByUser[$userId];
     }
 
     public static function requireAuth(string $redirectTo = "login.php"): void
