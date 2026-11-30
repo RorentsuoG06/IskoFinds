@@ -1,9 +1,8 @@
 <?php
 require_once __DIR__ . "/../../config/database.php";
+require_once __DIR__ . "/../../src/Middleware/auth.php";
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+ensureSessionStarted();
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     header("Location: ../forgot_password.php");
