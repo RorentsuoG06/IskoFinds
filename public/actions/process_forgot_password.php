@@ -46,7 +46,7 @@ if ($newPassword !== $confirmPassword) {
     exit;
 }
 
-$resetStmt = mysqli_prepare(
+$resetStmt = appdb_prepare(
     $conn,
     "SELECT reset_id, otp_hash, attempts
      FROM password_resets
@@ -55,75 +55,75 @@ $resetStmt = mysqli_prepare(
      LIMIT 1"
 );
 if (!$resetStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../forgot_password.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($resetStmt, "s", $email);
-mysqli_stmt_execute($resetStmt);
+appdb_stmt_bind_param($resetStmt, "s", $email);
+appdb_stmt_execute($resetStmt);
 
 $resetId = 0;
 $otpHash = "";
 $attempts = 0;
-mysqli_stmt_bind_result($resetStmt, $resetId, $otpHash, $attempts);
+appdb_stmt_bind_result($resetStmt, $resetId, $otpHash, $attempts);
 
-if (!mysqli_stmt_fetch($resetStmt)) {
-    mysqli_stmt_close($resetStmt);
-    mysqli_close($conn);
+if (!appdb_stmt_fetch($resetStmt)) {
+    appdb_stmt_close($resetStmt);
+    appdb_close($conn);
     header("Location: ../forgot_password.php?status=otp_expired");
     exit;
 }
-mysqli_stmt_close($resetStmt);
+appdb_stmt_close($resetStmt);
 
 if ((int) $attempts >= 5) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../forgot_password.php?status=otp_attempts");
     exit;
 }
 
 if (!password_verify($otp, $otpHash)) {
-    $attemptStmt = mysqli_prepare(
+    $attemptStmt = appdb_prepare(
         $conn,
         "UPDATE password_resets SET attempts = attempts + 1 WHERE reset_id = ?"
     );
     if ($attemptStmt) {
-        mysqli_stmt_bind_param($attemptStmt, "i", $resetId);
-        mysqli_stmt_execute($attemptStmt);
-        mysqli_stmt_close($attemptStmt);
+        appdb_stmt_bind_param($attemptStmt, "i", $resetId);
+        appdb_stmt_execute($attemptStmt);
+        appdb_stmt_close($attemptStmt);
     }
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../forgot_password.php?status=otp_invalid");
     exit;
 }
 
 $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
-$updateStmt = mysqli_prepare($conn, "UPDATE users SET password = ? WHERE email = ?");
+$updateStmt = appdb_prepare($conn, "UPDATE users SET password = ? WHERE email = ?");
 if (!$updateStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../forgot_password.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($updateStmt, "ss", $newHash, $email);
-if (mysqli_stmt_execute($updateStmt)) {
-    mysqli_stmt_close($updateStmt);
+appdb_stmt_bind_param($updateStmt, "ss", $newHash, $email);
+if (appdb_stmt_execute($updateStmt)) {
+    appdb_stmt_close($updateStmt);
 
-    $cleanupStmt = mysqli_prepare($conn, "DELETE FROM password_resets WHERE email = ?");
+    $cleanupStmt = appdb_prepare($conn, "DELETE FROM password_resets WHERE email = ?");
     if ($cleanupStmt) {
-        mysqli_stmt_bind_param($cleanupStmt, "s", $email);
-        mysqli_stmt_execute($cleanupStmt);
-        mysqli_stmt_close($cleanupStmt);
+        appdb_stmt_bind_param($cleanupStmt, "s", $email);
+        appdb_stmt_execute($cleanupStmt);
+        appdb_stmt_close($cleanupStmt);
     }
 
     unset($_SESSION["reset_old_email"]);
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../login.php?status=password_reset");
     exit;
 }
 
-mysqli_stmt_close($updateStmt);
-mysqli_close($conn);
+appdb_stmt_close($updateStmt);
+appdb_close($conn);
 header("Location: ../forgot_password.php?status=failed");
 exit;
 ?>

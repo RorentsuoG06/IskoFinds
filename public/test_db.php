@@ -11,7 +11,8 @@ try {
     $db = Database::getInstance();
     $pdo = $db->getConnection();
     $driver = $db->getDriver();
-    $version = $pdo->query("SELECT VERSION()")->fetchColumn();
+    $versionQuery = $driver === "pgsql" ? "SHOW server_version" : "SELECT VERSION()";
+    $version = $pdo->query($versionQuery)->fetchColumn();
     echo "<h2>Database Connection Successful</h2>";
     echo "<p><strong>Driver:</strong> " . htmlspecialchars($driver) . "</p>";
     echo "<p><strong>Server Version:</strong> " . htmlspecialchars((string) $version) . "</p>";

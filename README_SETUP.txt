@@ -152,22 +152,13 @@ npm run build:chat
 Make sure Apache can write product images under public/uploads/products.
 
 
-STEP 4 - CHECK DATABASE CONNECTION
-----------------------------------
-Open:
+STEP 4 - CONFIGURE THE DATABASE CONNECTION
+------------------------------------------
+Set database connection values in the project-root .env file. The default
+XAMPP configuration uses MySQL; Supabase uses PostgreSQL. Do not put database
+credentials in browser code or commit .env.
 
-config/database.php
-
-Default XAMPP settings are:
-
-$host = "localhost";
-$username = "root";
-$password = "";
-$dbname = "db_pupmarket";
-
-The project uses MySQLi (mysqli_connect, prepared statements, and mysqli queries) to match the PHP/MySQL approach demonstrated in class.
-
-If your MySQL has a password, place it in $password.
+The app uses PDO prepared statements for either database driver.
 
 
 STEP 5 - KEEP YOUR IMAGES
@@ -189,6 +180,38 @@ bndpaper.jpg
 mica.jpg
 cookie.jpg
 no-image.jpg
+
+
+SUPABASE POSTGRESQL
+-------------------
+The application can use PostgreSQL through PDO. Before switching from MySQL:
+
+1. Back up the MySQL database and migrate its data to Supabase.
+2. For a new project with no data to import, run database/supabase_setup.sql
+   in the Supabase SQL Editor. If you already ran an earlier PUPMarket
+   Supabase schema, back up the project and run
+   database/migrations/2026_11_30_upgrade_supabase_schema.sql instead. If your
+   MySQL migration tool creates PostgreSQL tables, do not run either script
+   first; compare the imported schema with database/supabase_setup.sql and
+   adjust any differences.
+3. Ensure the PHP runtime has pdo_pgsql enabled. XAMPP's php.ini is normally
+   C:\xampp\php\php.ini; restart Apache after changing extensions.
+4. Set these values in the project-root .env, including your database
+   password. Never commit .env or expose the password in browser code:
+
+   DB_CONNECTION=pgsql
+   SUPABASE_DB_HOST=db.yptpvypllllhuhgqjekh.supabase.co
+   SUPABASE_DB_PORT=5432
+   SUPABASE_DB_NAME=postgres
+   SUPABASE_DB_USER=postgres
+   SUPABASE_DB_PASS=your_database_password
+   SUPABASE_DB_SSLMODE=require
+
+The PostgreSQL schema is not automatically migrated from MySQL. Keep the
+MySQL backup until the Supabase data and application flows have been verified.
+To promote a trusted moderator in PostgreSQL, run:
+
+   UPDATE users SET is_admin = TRUE WHERE username = 'your_admin_username';
 
 
 STEP 6 - KEEP THE PROJECT CSS AND JAVASCRIPT
@@ -286,11 +309,11 @@ The submitted inquiry should appear in the table.
 
 IMPORTANT NOTE ABOUT PRODUCTS AND CHAT
 --------------------------------------
-The sample products are stored in MySQL under the development PUPMarket Test
-Seller account. Listings posted by signed-in users are also saved in MySQL
-with their seller account, and the Contact Seller action opens a Nexconn
-direct chat. Product listings are loaded from the database, not browser
-localStorage.
+The sample products are stored in the configured database under the
+development PUPMarket Test Seller account. Listings posted by signed-in users
+are also saved there with their seller account, and the Contact Seller action
+opens a Nexconn direct chat. Product listings are loaded from the database,
+not browser localStorage.
 
 The product catalog supports selling, trading, renting, and borrowing, along
 with server-side search, category and transaction filtering, sorting, and
@@ -345,14 +368,14 @@ The forms use the same basic structure demonstrated in class:
         ↓
 $_POST values
         ↓
-mysqli connection
+PDO connection
         ↓
 SQL query
         ↓
-MySQL database
+configured database
 
 Contact form -> process_contact.php -> INSERT into inquiries
 Register form -> process_register.php -> INSERT into users
 Login form -> process_login.php -> SELECT from users -> $_SESSION
 
-Prepared statements are used with MySQLi so form values are handled safely while still following the mysqli approach taught in class.
+Prepared statements are used so form values are handled safely.

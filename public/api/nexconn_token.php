@@ -1,5 +1,4 @@
 <?php
-mysqli_report(MYSQLI_REPORT_OFF);
 require_once __DIR__ . "/../../config/environment.php";
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
@@ -20,24 +19,24 @@ ensureSessionStarted();
 restoreRememberedSession();
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(405, ["success" => false, "message" => "Method not allowed."]);
 }
 
 if (!isAuthenticated()) {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(401, ["success" => false, "message" => "Sign in to use chat."]);
 }
 
 if (!isValidCsrfToken($_SERVER["HTTP_X_CSRF_TOKEN"] ?? null)) {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(419, ["success" => false, "message" => "Refresh the page and try again."]);
 }
 
 $rawBody = file_get_contents("php://input");
 $request = json_decode($rawBody ?: "", true);
 if (!is_array($request)) {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(400, ["success" => false, "message" => "Invalid chat request."]);
 }
 
@@ -50,14 +49,14 @@ $regions = [
     "SA" => ["https://api.sau-light-api.com", "SA"]
 ];
 if ($appKey === "" || $appSecret === "") {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(503, [
         "success" => false,
         "message" => "Nexconn is not configured. Add its App Key and App Secret to the server .env file."
     ]);
 }
 if (!isset($regions[$region])) {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(500, [
         "success" => false,
         "message" => "NEXCONN_REGION must be SG, NA, or SA."
@@ -67,32 +66,32 @@ if (!isset($regions[$region])) {
 $userId = (int) $_SESSION["user_id"];
 $nexconnUserId = nexconnUserId($conn, $userId);
 if ($nexconnUserId === null) {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(500, [
         "success" => false,
         "message" => "Unable to link your account to Nexconn. Apply the chat database migration and try again."
     ]);
 }
 
-$nameStmt = mysqli_prepare($conn, "SELECT full_name FROM users WHERE user_id = ? LIMIT 1");
+$nameStmt = appdb_prepare($conn, "SELECT full_name FROM users WHERE user_id = ? LIMIT 1");
 if (!$nameStmt) {
     error_log("Unable to prepare Nexconn display-name lookup.");
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(500, ["success" => false, "message" => "Unable to prepare your chat account."]);
 }
-mysqli_stmt_bind_param($nameStmt, "i", $userId);
-if (!mysqli_stmt_execute($nameStmt)) {
-    error_log("Unable to look up Nexconn display name: " . mysqli_stmt_error($nameStmt));
-    mysqli_stmt_close($nameStmt);
-    mysqli_close($conn);
+appdb_stmt_bind_param($nameStmt, "i", $userId);
+if (!appdb_stmt_execute($nameStmt)) {
+    error_log("Unable to look up Nexconn display name: " . appdb_stmt_error($nameStmt));
+    appdb_stmt_close($nameStmt);
+    appdb_close($conn);
     nexconnJsonResponse(500, ["success" => false, "message" => "Unable to prepare your chat account."]);
 }
 $displayName = "";
-mysqli_stmt_bind_result($nameStmt, $displayName);
-$nameFound = mysqli_stmt_fetch($nameStmt);
-mysqli_stmt_close($nameStmt);
+appdb_stmt_bind_result($nameStmt, $displayName);
+$nameFound = appdb_stmt_fetch($nameStmt);
+appdb_stmt_close($nameStmt);
 if (!$nameFound || trim($displayName) === "") {
-    mysqli_close($conn);
+    appdb_close($conn);
     nexconnJsonResponse(500, ["success" => false, "message" => "Your account name is unavailable."]);
 }
 
@@ -101,13 +100,13 @@ $listingId = null;
 if (array_key_exists("listing_id", $request)) {
     $listingId = filter_var($request["listing_id"], FILTER_VALIDATE_INT);
     if ($listingId === false || $listingId < 1) {
-        mysqli_close($conn);
+        appdb_close($conn);
         nexconnJsonResponse(422, ["success" => false, "message" => "That listing cannot be contacted."]);
     }
 }
 
 if ($listingId !== null) {
-    $peerStmt = mysqli_prepare(
+    $peerStmt = appdb_prepare(
         $conn,
         "SELECT l.seller_user_id, u.full_name
          FROM marketplace_listings l
@@ -117,35 +116,35 @@ if ($listingId !== null) {
     );
     if (!$peerStmt) {
         error_log("Unable to prepare Nexconn listing lookup.");
-        mysqli_close($conn);
+        appdb_close($conn);
         nexconnJsonResponse(500, ["success" => false, "message" => "Unable to open this seller chat."]);
     }
 
-    mysqli_stmt_bind_param($peerStmt, "i", $listingId);
-    if (!mysqli_stmt_execute($peerStmt)) {
-        error_log("Unable to look up Nexconn listing seller: " . mysqli_stmt_error($peerStmt));
-        mysqli_stmt_close($peerStmt);
-        mysqli_close($conn);
+    appdb_stmt_bind_param($peerStmt, "i", $listingId);
+    if (!appdb_stmt_execute($peerStmt)) {
+        error_log("Unable to look up Nexconn listing seller: " . appdb_stmt_error($peerStmt));
+        appdb_stmt_close($peerStmt);
+        appdb_close($conn);
         nexconnJsonResponse(500, ["success" => false, "message" => "Unable to open this seller chat."]);
     }
 
     $peerUserId = 0;
     $peerName = "";
-    mysqli_stmt_bind_result($peerStmt, $peerUserId, $peerName);
-    $peerFound = mysqli_stmt_fetch($peerStmt);
-    mysqli_stmt_close($peerStmt);
+    appdb_stmt_bind_result($peerStmt, $peerUserId, $peerName);
+    $peerFound = appdb_stmt_fetch($peerStmt);
+    appdb_stmt_close($peerStmt);
     if (!$peerFound) {
-        mysqli_close($conn);
+        appdb_close($conn);
         nexconnJsonResponse(404, ["success" => false, "message" => "This listing is no longer available."]);
     }
     if ((int) $peerUserId === $userId) {
-        mysqli_close($conn);
+        appdb_close($conn);
         nexconnJsonResponse(422, ["success" => false, "message" => "You cannot start a chat with yourself."]);
     }
 
     $peerNexconnId = nexconnUserId($conn, (int) $peerUserId);
     if ($peerNexconnId === null) {
-        mysqli_close($conn);
+        appdb_close($conn);
         nexconnJsonResponse(500, ["success" => false, "message" => "Unable to link the seller to Nexconn."]);
     }
     $peer = [
@@ -154,7 +153,7 @@ if ($listingId !== null) {
     ];
 }
 
-mysqli_close($conn);
+appdb_close($conn);
 
 $nonce = bin2hex(random_bytes(9));
 $timestamp = (string) floor(microtime(true) * 1000);

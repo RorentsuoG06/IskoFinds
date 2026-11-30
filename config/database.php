@@ -1,17 +1,12 @@
 <?php
 require_once __DIR__ . "/env.php";
+require_once __DIR__ . "/database_adapter.php";
+require_once __DIR__ . "/../src/Core/Database.php";
 
-/* IskoFinds Database Connection */
-$host = env("DB_HOST", "localhost");
-$username = env("DB_USER", "root");
-$password = env("DB_PASS", "");
-$dbname = env("DB_NAME", "db_pupmarket");
-
-$conn = mysqli_connect($host, $username, $password, $dbname);
-
-if (!$conn) {
+try {
+    $database = \App\Core\Database::getInstance();
+    $conn = new AppDatabaseConnection($database->getConnection(), $database->getDriver());
+} catch (RuntimeException $exception) {
     die("Unable to connect to the database.");
 }
-
-mysqli_set_charset($conn, "utf8mb4");
 ?>
