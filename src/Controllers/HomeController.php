@@ -13,7 +13,7 @@ class HomeController extends Controller
         unset($_SESSION["login_success"]);
 
         $this->view("pages/home", [
-            "pageTitle" => "PUPMarket | PUP Biñan Student Marketplace",
+            "pageTitle" => "IskoFinds | PUP Biñan Student Marketplace",
             "currentPage" => "home",
             "showLoginAnimation" => $showLoginAnimation,
         ]);

@@ -874,7 +874,7 @@ productsJsonResponse(201, [
         "description" => $description,
         "image" => $imageUrl,
         "images" => $uploadedUrls,
-        "seller" => $_SESSION["full_name"] ?? "PUPMarket Student",
+        "seller" => $_SESSION["full_name"] ?? "IskoFinds Student",
         "sellerUserId" => $sellerNexconnId,
         "sellerRatingAvg" => $ratingInfo["avg"],
         "sellerRatingCount" => $ratingInfo["count"],

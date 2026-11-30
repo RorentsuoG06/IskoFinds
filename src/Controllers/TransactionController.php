@@ -13,7 +13,7 @@ class TransactionController extends Controller
         Session::requireAuth("login.php");
 
         $this->view("pages/transactions", [
-            "pageTitle" => "Transactions | PUPMarket",
+            "pageTitle" => "Transactions | IskoFinds",
             "currentPage" => "transactions",
             "csrfToken" => Session::csrfToken(),
         ]);

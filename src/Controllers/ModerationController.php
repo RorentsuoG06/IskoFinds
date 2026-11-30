@@ -14,7 +14,7 @@ class ModerationController extends Controller
         Session::requireAdmin();
 
         $this->view("pages/moderation", [
-            "pageTitle" => "Moderation | PUPMarket",
+            "pageTitle" => "Moderation | IskoFinds",
             "currentPage" => "moderation",
             "csrfToken" => Session::csrfToken(),
         ]);

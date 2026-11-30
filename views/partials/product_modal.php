@@ -6,7 +6,7 @@
             <div class="modal-header product-modal__header">
                 <div class="d-flex align-items-center gap-2 flex-wrap">
                     <div>
-                        <span class="product-modal__eyebrow">PUPMARKET LISTING</span>
+                        <span class="product-modal__eyebrow">ISKOFINDS LISTING</span>
                         <div class="d-flex align-items-center gap-2 flex-wrap mt-1">
                             <h5 class="modal-title mb-0" id="productName">Product</h5>
                             <span class="badge tx-badge" id="productTransactionBadge">For Sale</span>

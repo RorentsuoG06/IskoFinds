@@ -4,12 +4,12 @@
 
             <div class="col-md-6">
                 <h5 class="d-inline-flex align-items-center gap-2">
-                    <img src="images/pupmarket-logo.png"
-                         alt="PUPMarket logo"
+                    <img src="images/iskofinds-logo.png"
+                         alt="IskoFinds logo"
                          class="footer-brand-logo"
                          width="24"
                          height="24">
-                    PUPMarket
+                    IskoFinds
                 </h5>
 
                 <p>
@@ -27,7 +27,7 @@
                 </p>
 
                 <p class="small">
-                    © 2026 PUPMarket. Student Project.
+                    © 2026 IskoFinds. Student Project.
                 </p>
             </div>
 
@@ -36,10 +36,10 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="assets/js/main.js?v=17"></script>
+<script src="assets/js/main.js?v=18"></script>
 <script src="assets/js/reports.js?v=1"></script>
 <?php if (isset($_SESSION['user_id']) && ($currentPage ?? '') !== 'chats'): ?>
-<script type="module" src="assets/js/nav-chat-notifier.bundle.js?v=3"></script>
+<script type="module" src="assets/js/nav-chat-notifier.bundle.js?v=4"></script>
 <?php endif; ?>
 
 </body>

@@ -1,7 +1,7 @@
-PUPMARKET PHP + MYSQL SETUP
+ISKOFINDS PHP + MYSQL / SUPABASE SETUP
 ============================
 
-This version converts the PUPMarket pages into PHP pages and includes a
+This version converts the IskoFinds pages into PHP pages and includes a
 responsive visual design and modular product JavaScript features.
 
 REQUIREMENTS
@@ -12,7 +12,7 @@ REQUIREMENTS
 
 PROJECT STRUCTURE
 -----------------
-PUPMarket/
+IskoFinds/
 │
 ├── .env.example
 ├── .htaccess
@@ -98,13 +98,13 @@ PUPMarket/
 
 STEP 1 - PUT THE PROJECT IN XAMPP
 ---------------------------------
-Place the PUPMarket folder in:
+Place the IskoFinds folder in:
 
 C:\xampp\htdocs\
 
 Your final location should be:
 
-C:\xampp\htdocs\PUPMarket\
+C:\xampp\htdocs\IskoFinds\
 
 
 STEP 2 - START XAMPP
@@ -162,7 +162,7 @@ Then run:
 
 database/migrations/2026_11_27_seed_sample_listings.sql
 
-This seeds the sample products under the development PUPMarket Test Seller
+This seeds the sample products under the development IskoFinds Test Seller
 account. It is safe to run again without duplicating those samples.
 
 Then run this migration to enable transaction options, multiple listing
@@ -242,7 +242,7 @@ The application can use PostgreSQL through PDO. Before switching from MySQL:
 
 1. Back up the MySQL database and migrate its data to Supabase.
 2. For a new project with no data to import, run database/supabase_setup.sql
-   in the Supabase SQL Editor. If you already ran an earlier PUPMarket
+   in the Supabase SQL Editor. If you already ran an earlier IskoFinds
    Supabase schema, back up the project and run
    database/migrations/2026_11_30_upgrade_supabase_schema.sql instead. To enable
    chat user blocking and keyword/profanity auto-flagging on Supabase, also run
@@ -303,7 +303,7 @@ Do NOT open PHP files directly from disk.
 
 Use Apache through a browser:
 
-http://localhost/PUPMarket/
+http://localhost/IskoFinds/
 
 
 TESTING
@@ -313,7 +313,7 @@ A. REGISTER
 
 Open:
 
-http://localhost/PUPMarket/register.php
+http://localhost/IskoFinds/register.php
 
 Create a test account.
 
@@ -329,7 +329,7 @@ B. LOGIN
 
 Open:
 
-http://localhost/PUPMarket/login.php
+http://localhost/IskoFinds/login.php
 
 Use your registered @iskolarngbayan.pup.edu.ph email and password.
 
@@ -347,7 +347,7 @@ D. CONTACT FORM
 
 Open:
 
-http://localhost/PUPMarket/contact.php
+http://localhost/IskoFinds/contact.php
 
 Submit an inquiry, then check the `inquiries` table.
 
@@ -355,7 +355,7 @@ Submit an inquiry, then check the `inquiries` table.
 IMPORTANT NOTE ABOUT PRODUCTS AND CHAT
 --------------------------------------
 The sample products are stored in the configured database under the
-development PUPMarket Test Seller account. Listings posted by signed-in users
+development IskoFinds Test Seller account. Listings posted by signed-in users
 are also saved there with their seller account, and the Contact Seller action
 opens a Nexconn direct chat. Product listings are loaded from the database,
 not browser localStorage.

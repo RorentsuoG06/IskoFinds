@@ -18,7 +18,7 @@ class ChatController extends Controller
         }
 
         $this->view("pages/chats", [
-            "pageTitle" => "Chats | PUPMarket",
+            "pageTitle" => "Chats | IskoFinds",
             "currentPage" => "chats",
             "csrfToken" => Session::csrfToken(),
             "productId" => $productId,

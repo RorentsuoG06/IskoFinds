@@ -3,7 +3,7 @@ require_once SRC_PATH . "/Middleware/auth.php";
 restoreRememberedSession();
 
 if (!isset($pageTitle)) {
-    $pageTitle = "PUPMarket";
+    $pageTitle = "IskoFinds";
 }
 if (!isset($currentPage)) {
     $currentPage = "";
@@ -17,7 +17,7 @@ if (!isset($currentPage)) {
 
     <title><?= htmlspecialchars($pageTitle) ?></title>
 
-    <link rel="icon" type="image/png" href="images/pupmarket-logo.png">
+    <link rel="icon" type="image/png" href="images/iskofinds-logo.png">
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
           rel="stylesheet">
@@ -44,12 +44,12 @@ $navCsrfToken = $isLoggedIn ? csrfToken() : "";
     <div class="container">
 
         <a class="navbar-brand pup-brand" href="index.php">
-            <img src="images/pupmarket-logo.png"
-                 alt="PUPMarket logo"
+            <img src="images/iskofinds-logo.png"
+                 alt="IskoFinds logo"
                  class="pup-brand-logo"
                  width="34"
                  height="34">
-            <span class="pup-brand-text">PUP<span>Market</span></span>
+            <span class="pup-brand-text">Isko<span>Finds</span></span>
         </a>
 
         <div class="d-flex align-items-center gap-2 d-lg-none">

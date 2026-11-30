@@ -55,7 +55,7 @@
                             <h6>Email</h6>
 
                             <p>
-                                pupmarket@example.com
+                                iskofinds@example.com
                             </p>
 
                         </div>

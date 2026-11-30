@@ -1,7 +1,7 @@
 <section class="page-header">
     <div class="container text-center">
         <h1 class="fw-bold">
-            About PUPMarket
+            About IskoFinds
         </h1>
 
         <p>
@@ -27,11 +27,11 @@
             <div class="col-lg-6">
 
                 <h2 class="fw-bold">
-                    What is PUPMarket?
+                    What is IskoFinds?
                 </h2>
 
                 <p>
-                    PUPMarket is a student-focused buy-and-sell
+                    IskoFinds is a student-focused buy-and-sell
                     platform designed specifically for students
                     of PUP Biñan.
                 </p>
@@ -64,7 +64,7 @@
         <div class="text-center mb-5">
 
             <h2 class="fw-bold">
-                Why PUPMarket?
+                Why IskoFinds?
             </h2>
 
         </div>

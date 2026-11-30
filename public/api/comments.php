@@ -269,7 +269,7 @@ $newComment = [
     "commentId" => $commentId,
     "listingId" => (int) $listingId,
     "parentCommentId" => $parentCommentIdParam,
-    "authorName" => (string) ($fullName ?? "PUPMarket Student"),
+    "authorName" => (string) ($fullName ?? "IskoFinds Student"),
     "authorUsername" => (string) ($username ?? ""),
     "authorAvatar" => (string) ($avatarPath ?? ""),
     "isSeller" => $viewerId === (int) $sellerUserId,

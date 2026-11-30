@@ -50,7 +50,7 @@ function showIncomingChatToast(previewText) {
 
     const text = document.createElement("p");
     text.className = "pup-chat-toast-text";
-    text.textContent = previewText || "Someone sent you a message on PUPMarket.";
+    text.textContent = previewText || "Someone sent you a message on IskoFinds.";
 
     const actions = document.createElement("div");
     actions.className = "pup-chat-toast-actions";

@@ -126,4 +126,4 @@
     </div>
 </div>
 
-<script type="module" src="assets/js/nexconn-chat.bundle.js?v=7"></script>
+<script type="module" src="assets/js/nexconn-chat.bundle.js?v=8"></script>

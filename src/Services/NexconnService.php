@@ -72,7 +72,7 @@ function nexconnDisplayName(string $name): string
 {
     $characters = preg_split('//u', trim($name), -1, PREG_SPLIT_NO_EMPTY);
     if (!is_array($characters) || $characters === []) {
-        return "PUPMarket Student";
+        return "IskoFinds Student";
     }
 
     return implode("", array_slice($characters, 0, 64));
