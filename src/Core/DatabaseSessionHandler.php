@@ -16,6 +16,9 @@ class DatabaseSessionHandler implements SessionHandlerInterface
     private PDO $pdo;
     private string $driver;
     private int $ttl;
+    private ?string $lastReadId = null;
+    private ?string $lastReadPayload = null;
+    private bool $rowExisted = false;
 
     public function __construct(PDO $pdo, string $driver, int $ttl = 86400)
     {
@@ -68,7 +71,11 @@ class DatabaseSessionHandler implements SessionHandlerInterface
                 "now" => time(),
             ]);
             $data = $stmt->fetchColumn();
-            return is_string($data) ? $data : "";
+            $payload = is_string($data) ? $data : "";
+            $this->lastReadId = $id;
+            $this->lastReadPayload = $payload;
+            $this->rowExisted = is_string($data);
+            return $payload;
         } catch (Throwable $e) {
             error_log("Session read failed: " . $e->getMessage());
             return "";
@@ -77,6 +84,13 @@ class DatabaseSessionHandler implements SessionHandlerInterface
 
     public function write(string $id, string $data): bool
     {
+        // Skip redundant DB writes when session payload did not change (or is empty and didn't exist).
+        if ($this->lastReadId === $id && $this->lastReadPayload === $data) {
+            if ($this->rowExisted || $data === "") {
+                return true;
+            }
+        }
+
         try {
             $expiresAt = time() + $this->ttl;
             if ($this->driver === "pgsql") {

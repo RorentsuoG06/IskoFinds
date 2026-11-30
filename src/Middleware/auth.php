@@ -230,6 +230,16 @@ function isAdmin(): bool
         return $adminStatusByUser[$userId];
     }
 
+    $cacheTtl = 300;
+    if (
+        isset($_SESSION["_admin_cache_uid"], $_SESSION["_admin_cache_val"], $_SESSION["_admin_cache_at"]) &&
+        (int) $_SESSION["_admin_cache_uid"] === $userId &&
+        (time() - (int) $_SESSION["_admin_cache_at"]) < $cacheTtl
+    ) {
+        $adminStatusByUser[$userId] = (bool) $_SESSION["_admin_cache_val"];
+        return $adminStatusByUser[$userId];
+    }
+
     $connection = rememberDatabaseConnection();
     $stmt = appdb_prepare(
         $connection,
@@ -253,6 +263,10 @@ function isAdmin(): bool
     appdb_stmt_close($stmt);
     $adminStatusByUser[$userId] = $found &&
         ($isAdmin === true || $isAdmin === 1 || $isAdmin === "1" || $isAdmin === "t" || $isAdmin === "true");
+
+    $_SESSION["_admin_cache_uid"] = $userId;
+    $_SESSION["_admin_cache_val"] = $adminStatusByUser[$userId];
+    $_SESSION["_admin_cache_at"] = time();
 
     return $adminStatusByUser[$userId];
 }

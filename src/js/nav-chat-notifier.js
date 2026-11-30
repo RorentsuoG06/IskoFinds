@@ -97,6 +97,8 @@ function extractPreview(message) {
 
 if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentPage !== "chats") {
     const csrfToken = navbar.dataset.csrfToken || "";
+    const TOKEN_CACHE_KEY = "pupmarket_nexconn_nav_session";
+    const TOKEN_CACHE_TTL_MS = 20 * 60 * 1000;
 
     try {
         const cached = window.localStorage.getItem(STORAGE_KEY);
@@ -105,6 +107,67 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
         }
     } catch {
         // Ignore storage read errors.
+    }
+
+    function readCachedSession() {
+        try {
+            const raw = window.sessionStorage.getItem(TOKEN_CACHE_KEY);
+            if (!raw) {
+                return null;
+            }
+            const parsed = JSON.parse(raw);
+            if (
+                parsed &&
+                parsed.token &&
+                parsed.appKey &&
+                parsed.region &&
+                typeof parsed.cachedAt === "number" &&
+                Date.now() - parsed.cachedAt < TOKEN_CACHE_TTL_MS
+            ) {
+                return parsed;
+            }
+        } catch {
+            // Ignore malformed cache.
+        }
+        return null;
+    }
+
+    function saveCachedSession(session) {
+        try {
+            window.sessionStorage.setItem(
+                TOKEN_CACHE_KEY,
+                JSON.stringify({
+                    appKey: session.appKey,
+                    region: session.region,
+                    token: session.token,
+                    userId: session.userId,
+                    cachedAt: Date.now()
+                })
+            );
+        } catch {
+            // Ignore storage errors.
+        }
+    }
+
+    async function fetchFreshSession() {
+        const response = await fetch("api/nexconn_token.php", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrfToken
+            },
+            body: JSON.stringify({})
+        });
+
+        if (!response.ok) {
+            return null;
+        }
+        const session = await response.json();
+        if (!session || !session.success || !session.appKey || !session.token) {
+            return null;
+        }
+        saveCachedSession(session);
+        return session;
     }
 
     async function refreshUnreadCount() {
@@ -119,20 +182,13 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
     }
 
     async function startNavNotifier() {
-        const response = await fetch("api/nexconn_token.php", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRF-Token": csrfToken
-            },
-            body: JSON.stringify({})
-        });
-
-        if (!response.ok) {
-            return;
+        let fromCache = true;
+        let session = readCachedSession();
+        if (!session) {
+            fromCache = false;
+            session = await fetchFreshSession();
         }
-        const session = await response.json();
-        if (!session || !session.success || !session.appKey || !session.token) {
+        if (!session) {
             return;
         }
 
@@ -174,16 +230,35 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
             })
         );
 
-        const connection = await NCEngine.connect({ token: session.token });
+        let connection = await NCEngine.connect({ token: session.token });
+        if ((!connection || !connection.isOk) && fromCache) {
+            try {
+                window.sessionStorage.removeItem(TOKEN_CACHE_KEY);
+            } catch {
+                // Ignore storage errors.
+            }
+            const fresh = await fetchFreshSession();
+            if (fresh) {
+                connection = await NCEngine.connect({ token: fresh.token });
+            }
+        }
         if (connection && connection.isOk) {
             await refreshUnreadCount();
             window.setTimeout(() => void refreshUnreadCount(), 800);
         }
     }
 
-    startNavNotifier().catch(() => {
-        // Keep page functional even if Nexconn is temporarily unreachable.
-    });
+    const scheduleStart = () => {
+        startNavNotifier().catch(() => {
+            // Keep page functional even if Nexconn is temporarily unreachable.
+        });
+    };
+
+    if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(scheduleStart, { timeout: 1500 });
+    } else {
+        window.setTimeout(scheduleStart, 900);
+    }
 
     window.addEventListener("pagehide", () => {
         NCEngine.removeChannelHandler("pupmarket-nav-channel-unread");

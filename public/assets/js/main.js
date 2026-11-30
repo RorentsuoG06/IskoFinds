@@ -35,6 +35,8 @@
 
         const image = document.createElement("img");
         image.className = "product-image";
+        image.loading = "lazy";
+        image.decoding = "async";
         image.alt = product.name;
         image.src = product.image || "images/no-image.jpg";
         image.addEventListener("error", function useFallback() {
