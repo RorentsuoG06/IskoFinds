@@ -38,7 +38,7 @@ $query = "SELECT user_id, full_name, username, password
           LIMIT 1";
 
 
-$stmt = mysqli_prepare($conn, $query);
+$stmt = appdb_prepare($conn, $query);
 
 if (!$stmt) {
     header("Location: ../login.php?status=failed");
@@ -46,20 +46,20 @@ if (!$stmt) {
 }
 
 
-mysqli_stmt_bind_param(
+appdb_stmt_bind_param(
     $stmt,
     "s",
     $email
 );
 
-mysqli_stmt_execute($stmt);
+appdb_stmt_execute($stmt);
 
 $userId = 0;
 $fullName = "";
 $dbUsername = "";
 $passwordHash = "";
 
-mysqli_stmt_bind_result(
+appdb_stmt_bind_result(
     $stmt,
     $userId,
     $fullName,
@@ -69,21 +69,21 @@ mysqli_stmt_bind_result(
 
 
 if (
-    mysqli_stmt_fetch($stmt) &&
+    appdb_stmt_fetch($stmt) &&
     password_verify($password, $passwordHash)
 ) {
 
-    mysqli_stmt_close($stmt);
+    appdb_stmt_close($stmt);
 
     $rememberMe = ($_POST["remember_me"] ?? "") === "1";
     if ($rememberMe) {
         if (!issueRememberedLogin($conn, (int) $userId)) {
-            mysqli_close($conn);
+            appdb_close($conn);
             header("Location: ../login.php?status=remember_failed");
             exit;
         }
     } elseif (isset($_COOKIE["pupmarket_remember"]) && !forgetRememberedLogin($conn)) {
-        mysqli_close($conn);
+        appdb_close($conn);
         header("Location: ../login.php?status=remember_failed");
         exit;
     }
@@ -96,7 +96,7 @@ if (
     $_SESSION["login_success"] = true;
 
 
-    mysqli_close($conn);
+    appdb_close($conn);
 
 
     header("Location: ../index.php");
@@ -104,8 +104,8 @@ if (
 }
 
 
-mysqli_stmt_close($stmt);
-mysqli_close($conn);
+appdb_stmt_close($stmt);
+appdb_close($conn);
 
 header("Location: ../login.php?status=invalid");
 exit;

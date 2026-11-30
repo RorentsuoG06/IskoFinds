@@ -1,5 +1,4 @@
 <?php
-mysqli_report(MYSQLI_REPORT_OFF);
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
@@ -22,30 +21,30 @@ $viewerId = isset($_SESSION["user_id"]) ? (int) $_SESSION["user_id"] : 0;
 if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $listingId = filter_var($_GET["listing_id"] ?? null, FILTER_VALIDATE_INT);
     if ($listingId === false || $listingId < 1) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(422, ["success" => false, "message" => "Invalid listing."]);
     }
 
-    $listingStmt = mysqli_prepare(
+    $listingStmt = appdb_prepare(
         $conn,
         "SELECT seller_user_id FROM marketplace_listings WHERE listing_id = ? LIMIT 1"
     );
     if (!$listingStmt) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to load comments."]);
     }
-    mysqli_stmt_bind_param($listingStmt, "i", $listingId);
-    mysqli_stmt_execute($listingStmt);
-    mysqli_stmt_bind_result($listingStmt, $sellerUserId);
-    $found = mysqli_stmt_fetch($listingStmt);
-    mysqli_stmt_close($listingStmt);
+    appdb_stmt_bind_param($listingStmt, "i", $listingId);
+    appdb_stmt_execute($listingStmt);
+    appdb_stmt_bind_result($listingStmt, $sellerUserId);
+    $found = appdb_stmt_fetch($listingStmt);
+    appdb_stmt_close($listingStmt);
 
     if (!$found) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
     }
 
-    $stmt = mysqli_prepare(
+    $stmt = appdb_prepare(
         $conn,
         "SELECT c.comment_id, c.listing_id, c.parent_comment_id, c.user_id, c.comment_text, c.created_at,
                 u.full_name, u.username, u.avatar_path
@@ -56,16 +55,16 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
          LIMIT 100"
     );
     if (!$stmt) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to load comments."]);
     }
-    mysqli_stmt_bind_param($stmt, "i", $listingId);
-    mysqli_stmt_execute($stmt);
-    $result = mysqli_stmt_get_result($stmt);
+    appdb_stmt_bind_param($stmt, "i", $listingId);
+    appdb_stmt_execute($stmt);
+    $result = appdb_stmt_get_result($stmt);
 
     $commentRows = [];
     if ($result) {
-        while ($row = mysqli_fetch_assoc($result)) {
+        while ($row = appdb_fetch_assoc($result)) {
             $commentUserId = (int) $row["user_id"];
             $commentRows[] = [
                 "commentId" => (int) $row["comment_id"],
@@ -83,9 +82,9 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                 "canReply" => $viewerId > 0 && $row["parent_comment_id"] === null,
             ];
         }
-        mysqli_free_result($result);
+        appdb_free_result($result);
     }
-    mysqli_stmt_close($stmt);
+    appdb_stmt_close($stmt);
 
     $comments = [];
     $rootIndexes = [];
@@ -102,7 +101,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             $comments[$rootIndexes[$parentId]]["replies"][] = $comment;
         }
     }
-    mysqli_close($conn);
+    appdb_close($conn);
 
     commentsJsonResponse(200, [
         "success" => true,
@@ -111,34 +110,34 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 }
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
-    mysqli_close($conn);
+    appdb_close($conn);
     commentsJsonResponse(405, ["success" => false, "message" => "Method not allowed."]);
 }
 
 if (!isAuthenticated()) {
-    mysqli_close($conn);
+    appdb_close($conn);
     commentsJsonResponse(401, ["success" => false, "message" => "Sign in to post a comment."]);
 }
 
 if (!isValidCsrfToken($_SERVER["HTTP_X_CSRF_TOKEN"] ?? null)) {
-    mysqli_close($conn);
+    appdb_close($conn);
     commentsJsonResponse(419, ["success" => false, "message" => "Refresh the page and try again."]);
 }
 
 $action = (string) ($_POST["action"] ?? "create");
 if (!in_array($action, ["create", "reply", "delete"], true)) {
-    mysqli_close($conn);
+    appdb_close($conn);
     commentsJsonResponse(422, ["success" => false, "message" => "Invalid comment action."]);
 }
 
 if ($action === "delete") {
     $commentId = filter_var($_POST["comment_id"] ?? null, FILTER_VALIDATE_INT);
     if ($commentId === false || $commentId < 1) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(422, ["success" => false, "message" => "Invalid comment."]);
     }
 
-    $lookupStmt = mysqli_prepare(
+    $lookupStmt = appdb_prepare(
         $conn,
         "SELECT c.user_id, l.seller_user_id
          FROM marketplace_comments c
@@ -147,29 +146,29 @@ if ($action === "delete") {
          LIMIT 1"
     );
     if (!$lookupStmt) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to delete comment."]);
     }
-    mysqli_stmt_bind_param($lookupStmt, "i", $commentId);
-    mysqli_stmt_execute($lookupStmt);
-    mysqli_stmt_bind_result($lookupStmt, $commentOwnerId, $sellerUserId);
-    $found = mysqli_stmt_fetch($lookupStmt);
-    mysqli_stmt_close($lookupStmt);
+    appdb_stmt_bind_param($lookupStmt, "i", $commentId);
+    appdb_stmt_execute($lookupStmt);
+    appdb_stmt_bind_result($lookupStmt, $commentOwnerId, $sellerUserId);
+    $found = appdb_stmt_fetch($lookupStmt);
+    appdb_stmt_close($lookupStmt);
 
     if (!$found) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(404, ["success" => false, "message" => "Comment not found."]);
     }
     if ((int) $commentOwnerId !== $viewerId && (int) $sellerUserId !== $viewerId) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(403, ["success" => false, "message" => "You cannot delete this comment."]);
     }
 
-    $delStmt = mysqli_prepare($conn, "DELETE FROM marketplace_comments WHERE comment_id = ?");
-    mysqli_stmt_bind_param($delStmt, "i", $commentId);
-    mysqli_stmt_execute($delStmt);
-    mysqli_stmt_close($delStmt);
-    mysqli_close($conn);
+    $delStmt = appdb_prepare($conn, "DELETE FROM marketplace_comments WHERE comment_id = ?");
+    appdb_stmt_bind_param($delStmt, "i", $commentId);
+    appdb_stmt_execute($delStmt);
+    appdb_stmt_close($delStmt);
+    appdb_close($conn);
 
     commentsJsonResponse(200, ["success" => true, "commentId" => (int) $commentId]);
 }
@@ -188,28 +187,28 @@ if (
     strlen($commentText) > 1000 ||
     preg_match('//u', $commentText) !== 1
 ) {
-    mysqli_close($conn);
+    appdb_close($conn);
     commentsJsonResponse(422, ["success" => false, "message" => "Please enter a comment (max 1,000 characters)."]);
 }
 
-$listingStmt = mysqli_prepare(
+$listingStmt = appdb_prepare(
     $conn,
     "SELECT seller_user_id FROM marketplace_listings WHERE listing_id = ? LIMIT 1"
 );
-mysqli_stmt_bind_param($listingStmt, "i", $listingId);
-mysqli_stmt_execute($listingStmt);
-mysqli_stmt_bind_result($listingStmt, $sellerUserId);
-$found = mysqli_stmt_fetch($listingStmt);
-mysqli_stmt_close($listingStmt);
+appdb_stmt_bind_param($listingStmt, "i", $listingId);
+appdb_stmt_execute($listingStmt);
+appdb_stmt_bind_result($listingStmt, $sellerUserId);
+$found = appdb_stmt_fetch($listingStmt);
+appdb_stmt_close($listingStmt);
 
 if (!$found) {
-    mysqli_close($conn);
+    appdb_close($conn);
     commentsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
 }
 
 $parentCommentIdParam = null;
 if ($action === "reply") {
-    $parentStmt = mysqli_prepare(
+    $parentStmt = appdb_prepare(
         $conn,
         "SELECT parent_comment_id
          FROM marketplace_comments
@@ -217,54 +216,54 @@ if ($action === "reply") {
          LIMIT 1"
     );
     if (!$parentStmt) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to verify the comment."]);
     }
-    mysqli_stmt_bind_param($parentStmt, "ii", $parentCommentId, $listingId);
-    mysqli_stmt_execute($parentStmt);
-    mysqli_stmt_bind_result($parentStmt, $existingParentId);
-    $parentFound = mysqli_stmt_fetch($parentStmt);
-    mysqli_stmt_close($parentStmt);
+    appdb_stmt_bind_param($parentStmt, "ii", $parentCommentId, $listingId);
+    appdb_stmt_execute($parentStmt);
+    appdb_stmt_bind_result($parentStmt, $existingParentId);
+    $parentFound = appdb_stmt_fetch($parentStmt);
+    appdb_stmt_close($parentStmt);
 
     if (!$parentFound) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(404, ["success" => false, "message" => "Comment not found."]);
     }
     if ($existingParentId !== null) {
-        mysqli_close($conn);
+        appdb_close($conn);
         commentsJsonResponse(422, ["success" => false, "message" => "Replies can only be posted to a listing comment."]);
     }
     $parentCommentIdParam = (int) $parentCommentId;
 }
 
-$insertStmt = mysqli_prepare(
+$insertStmt = appdb_prepare(
     $conn,
     "INSERT INTO marketplace_comments (listing_id, parent_comment_id, user_id, comment_text)
      VALUES (?, ?, ?, ?)"
 );
 if (!$insertStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     commentsJsonResponse(500, ["success" => false, "message" => "Unable to post comment."]);
 }
-mysqli_stmt_bind_param($insertStmt, "iiis", $listingId, $parentCommentIdParam, $viewerId, $commentText);
-if (!mysqli_stmt_execute($insertStmt)) {
-    mysqli_stmt_close($insertStmt);
-    mysqli_close($conn);
+appdb_stmt_bind_param($insertStmt, "iiis", $listingId, $parentCommentIdParam, $viewerId, $commentText);
+if (!appdb_stmt_execute($insertStmt)) {
+    appdb_stmt_close($insertStmt);
+    appdb_close($conn);
     commentsJsonResponse(500, ["success" => false, "message" => "Unable to post comment."]);
 }
-$commentId = (int) mysqli_insert_id($conn);
-mysqli_stmt_close($insertStmt);
+$commentId = (int) appdb_insert_id($conn);
+appdb_stmt_close($insertStmt);
 
-$userStmt = mysqli_prepare(
+$userStmt = appdb_prepare(
     $conn,
     "SELECT full_name, username, avatar_path FROM users WHERE user_id = ? LIMIT 1"
 );
-mysqli_stmt_bind_param($userStmt, "i", $viewerId);
-mysqli_stmt_execute($userStmt);
-mysqli_stmt_bind_result($userStmt, $fullName, $username, $avatarPath);
-mysqli_stmt_fetch($userStmt);
-mysqli_stmt_close($userStmt);
-mysqli_close($conn);
+appdb_stmt_bind_param($userStmt, "i", $viewerId);
+appdb_stmt_execute($userStmt);
+appdb_stmt_bind_result($userStmt, $fullName, $username, $avatarPath);
+appdb_stmt_fetch($userStmt);
+appdb_stmt_close($userStmt);
+appdb_close($conn);
 
 $newComment = [
     "commentId" => $commentId,

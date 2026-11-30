@@ -35,92 +35,101 @@ if (
 }
 
 /* Verify the account exists before sending a reset code. */
-$userStmt = mysqli_prepare($conn, "SELECT user_id FROM users WHERE email = ? LIMIT 1");
+$userStmt = appdb_prepare($conn, "SELECT user_id FROM users WHERE email = ? LIMIT 1");
 if (!$userStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     jsonResetResponse(500, ["success" => false, "message" => "Database error while checking account."]);
 }
 
-mysqli_stmt_bind_param($userStmt, "s", $email);
-mysqli_stmt_execute($userStmt);
-mysqli_stmt_store_result($userStmt);
+appdb_stmt_bind_param($userStmt, "s", $email);
+appdb_stmt_execute($userStmt);
+appdb_stmt_store_result($userStmt);
 
-if (mysqli_stmt_num_rows($userStmt) === 0) {
-    mysqli_stmt_close($userStmt);
-    mysqli_close($conn);
+if (appdb_stmt_num_rows($userStmt) === 0) {
+    appdb_stmt_close($userStmt);
+    appdb_close($conn);
     jsonResetResponse(404, ["success" => false, "message" => "No account is registered with that PUP Webmail."]);
 }
-mysqli_stmt_close($userStmt);
+appdb_stmt_close($userStmt);
 
 /* Enforce a 60-second cooldown between reset code requests. */
-$cooldownStmt = mysqli_prepare(
+$cooldownStmt = appdb_prepare(
     $conn,
-    "SELECT TIMESTAMPDIFF(SECOND, created_at, NOW()) AS elapsed
+    "SELECT created_at
      FROM password_resets
      WHERE email = ?
      ORDER BY reset_id DESC
      LIMIT 1"
 );
 if ($cooldownStmt) {
-    mysqli_stmt_bind_param($cooldownStmt, "s", $email);
-    mysqli_stmt_execute($cooldownStmt);
-    $elapsed = null;
-    mysqli_stmt_bind_result($cooldownStmt, $elapsed);
-    if (mysqli_stmt_fetch($cooldownStmt) && $elapsed !== null && (int) $elapsed < 60) {
-        $retryAfter = 60 - (int) $elapsed;
-        mysqli_stmt_close($cooldownStmt);
-        mysqli_close($conn);
+    appdb_stmt_bind_param($cooldownStmt, "s", $email);
+    appdb_stmt_execute($cooldownStmt);
+    $createdAt = null;
+    appdb_stmt_bind_result($cooldownStmt, $createdAt);
+    if (appdb_stmt_fetch($cooldownStmt) && $createdAt !== null) {
+        $elapsed = max(0, time() - (new DateTimeImmutable(
+            (string) $createdAt,
+            new DateTimeZone("UTC")
+        ))->getTimestamp());
+    } else {
+        $elapsed = 60;
+    }
+    if ($elapsed < 60) {
+        $retryAfter = 60 - $elapsed;
+        appdb_stmt_close($cooldownStmt);
+        appdb_close($conn);
         jsonResetResponse(429, [
             "success" => false,
             "message" => "Please wait {$retryAfter}s before requesting a new reset code.",
             "retry_after" => $retryAfter
         ]);
     }
-    mysqli_stmt_close($cooldownStmt);
+    appdb_stmt_close($cooldownStmt);
 }
 
 $otp = str_pad((string) random_int(0, 999999), 6, "0", STR_PAD_LEFT);
 $otpHash = password_hash($otp, PASSWORD_DEFAULT);
+$expiresAt = gmdate("Y-m-d H:i:s", time() + 600);
 
-$deleteStmt = mysqli_prepare($conn, "DELETE FROM password_resets WHERE email = ?");
+$deleteStmt = appdb_prepare($conn, "DELETE FROM password_resets WHERE email = ?");
 if ($deleteStmt) {
-    mysqli_stmt_bind_param($deleteStmt, "s", $email);
-    mysqli_stmt_execute($deleteStmt);
-    mysqli_stmt_close($deleteStmt);
+    appdb_stmt_bind_param($deleteStmt, "s", $email);
+    appdb_stmt_execute($deleteStmt);
+    appdb_stmt_close($deleteStmt);
 }
 
-$insertStmt = mysqli_prepare(
+$insertStmt = appdb_prepare(
     $conn,
     "INSERT INTO password_resets (email, otp_hash, expires_at)
-     VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))"
+     VALUES (?, ?, ?)"
 );
 if (!$insertStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     jsonResetResponse(500, ["success" => false, "message" => "Failed to create reset code."]);
 }
 
-mysqli_stmt_bind_param($insertStmt, "ss", $email, $otpHash);
-if (!mysqli_stmt_execute($insertStmt)) {
-    mysqli_stmt_close($insertStmt);
-    mysqli_close($conn);
+appdb_stmt_bind_param($insertStmt, "sss", $email, $otpHash, $expiresAt);
+if (!appdb_stmt_execute($insertStmt)) {
+    appdb_stmt_close($insertStmt);
+    appdb_close($conn);
     jsonResetResponse(500, ["success" => false, "message" => "Failed to store reset code."]);
 }
-$insertedResetId = mysqli_insert_id($conn);
-mysqli_stmt_close($insertStmt);
+$insertedResetId = appdb_insert_id($conn);
+appdb_stmt_close($insertStmt);
 
 $sendResult = sendOtpEmailWithResend($email, $otp, "reset");
 if (!$sendResult["success"]) {
-    $cleanupStmt = mysqli_prepare($conn, "DELETE FROM password_resets WHERE reset_id = ?");
+    $cleanupStmt = appdb_prepare($conn, "DELETE FROM password_resets WHERE reset_id = ?");
     if ($cleanupStmt) {
-        mysqli_stmt_bind_param($cleanupStmt, "i", $insertedResetId);
-        mysqli_stmt_execute($cleanupStmt);
-        mysqli_stmt_close($cleanupStmt);
+        appdb_stmt_bind_param($cleanupStmt, "i", $insertedResetId);
+        appdb_stmt_execute($cleanupStmt);
+        appdb_stmt_close($cleanupStmt);
     }
-    mysqli_close($conn);
+    appdb_close($conn);
     jsonResetResponse(500, ["success" => false, "message" => $sendResult["error"]]);
 }
 
-mysqli_close($conn);
+appdb_close($conn);
 jsonResetResponse(200, [
     "success" => true,
     "message" => "Reset code sent to your PUP Webmail. It expires in 10 minutes."

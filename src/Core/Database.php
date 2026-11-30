@@ -16,14 +16,20 @@ class Database
     private function __construct()
     {
         $driver = strtolower((string) env("DB_CONNECTION", "mysql"));
-        $this->driver = $driver === "pgsql" || $driver === "postgres" ? "pgsql" : "mysql";
+        if (in_array($driver, ["pgsql", "postgres", "postgresql"], true)) {
+            $this->driver = "pgsql";
+        } elseif ($driver === "mysql") {
+            $this->driver = "mysql";
+        } else {
+            throw new RuntimeException("Unsupported DB_CONNECTION value.");
+        }
 
         if ($this->driver === "pgsql") {
             $host = (string) env("SUPABASE_DB_HOST", env("DB_HOST", "localhost"));
             $port = (string) env("SUPABASE_DB_PORT", env("DB_PORT", "5432"));
             $dbname = (string) env("SUPABASE_DB_NAME", env("DB_NAME", "postgres"));
             $user = (string) env("SUPABASE_DB_USER", env("DB_USER", "postgres"));
-            $pass = (string) env("SUPABASE_DB_PASS", env("DB_PASS", ""));
+            $pass = (string) env("SUPABASE_DB_PASSWORD", env("DB_PASSWORD", ""));
             $sslmode = (string) env("SUPABASE_DB_SSLMODE", "require");
             $dsn = "pgsql:host={$host};port={$port};dbname={$dbname};sslmode={$sslmode}";
         } else {
@@ -41,6 +47,11 @@ class Database
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]);
+            $this->pdo->exec(
+                $this->driver === "pgsql"
+                ? "SET TIME ZONE 'UTC'"
+                : "SET time_zone = '+00:00'"
+            );
         } catch (PDOException $e) {
             error_log("Database connection failed: " . $e->getMessage());
             throw new RuntimeException("Unable to connect to the database.", 0, $e);

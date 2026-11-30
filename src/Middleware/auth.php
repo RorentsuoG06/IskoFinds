@@ -28,19 +28,11 @@ function isValidCsrfToken(?string $candidate): bool
         hash_equals($_SESSION["csrf_token"], $candidate);
 }
 
-function rememberDatabaseConnection(): mysqli
+function rememberDatabaseConnection(): AppDatabaseConnection
 {
     global $conn;
 
-    $needsConnection = !isset($conn) || !($conn instanceof mysqli);
-    if (!$needsConnection) {
-        try {
-            $needsConnection = empty($conn->thread_id);
-        } catch (Throwable $e) {
-            $needsConnection = true;
-        }
-    }
-
+    $needsConnection = !isset($conn) || !($conn instanceof AppDatabaseConnection);
     if ($needsConnection) {
         require __DIR__ . "/../../config/database.php";
     }
@@ -59,7 +51,7 @@ function rememberCookieOptions(int $expires): array
     ];
 }
 
-function forgetRememberedLogin(mysqli $connection): bool
+function forgetRememberedLogin(AppDatabaseConnection $connection): bool
 {
     if (!isset($_COOKIE["pupmarket_remember"])) {
         return true;
@@ -70,17 +62,17 @@ function forgetRememberedLogin(mysqli $connection): bool
     $success = true;
 
     if (isset($parts[0]) && preg_match('/^[a-f0-9]{32}$/', $parts[0])) {
-        $stmt = mysqli_prepare($connection, "DELETE FROM remember_tokens WHERE selector = ?");
+        $stmt = appdb_prepare($connection, "DELETE FROM remember_tokens WHERE selector = ?");
         if (!$stmt) {
             error_log("Unable to prepare remember-token revocation.");
             $success = false;
         } else {
-            mysqli_stmt_bind_param($stmt, "s", $parts[0]);
-            if (!mysqli_stmt_execute($stmt)) {
-                error_log("Unable to revoke remember token: " . mysqli_stmt_error($stmt));
+            appdb_stmt_bind_param($stmt, "s", $parts[0]);
+            if (!appdb_stmt_execute($stmt)) {
+                error_log("Unable to revoke remember token: " . appdb_stmt_error($stmt));
                 $success = false;
             }
-            mysqli_stmt_close($stmt);
+            appdb_stmt_close($stmt);
         }
     }
 
@@ -93,7 +85,7 @@ function forgetRememberedLogin(mysqli $connection): bool
     return $success;
 }
 
-function issueRememberedLogin(mysqli $connection, int $userId): bool
+function issueRememberedLogin(AppDatabaseConnection $connection, int $userId): bool
 {
     if (!forgetRememberedLogin($connection)) {
         return false;
@@ -104,7 +96,7 @@ function issueRememberedLogin(mysqli $connection, int $userId): bool
     $tokenHash = hash("sha256", $validator);
     $expiresAt = gmdate("Y-m-d H:i:s", time() + (30 * 24 * 60 * 60));
 
-    $stmt = mysqli_prepare(
+    $stmt = appdb_prepare(
         $connection,
         "INSERT INTO remember_tokens (selector, token_hash, user_id, expires_at)
          VALUES (?, ?, ?, ?)"
@@ -114,22 +106,22 @@ function issueRememberedLogin(mysqli $connection, int $userId): bool
         return false;
     }
 
-    mysqli_stmt_bind_param($stmt, "ssis", $selector, $tokenHash, $userId, $expiresAt);
-    if (!mysqli_stmt_execute($stmt)) {
-        error_log("Unable to create remember token: " . mysqli_stmt_error($stmt));
-        mysqli_stmt_close($stmt);
+    appdb_stmt_bind_param($stmt, "ssis", $selector, $tokenHash, $userId, $expiresAt);
+    if (!appdb_stmt_execute($stmt)) {
+        error_log("Unable to create remember token: " . appdb_stmt_error($stmt));
+        appdb_stmt_close($stmt);
         return false;
     }
-    mysqli_stmt_close($stmt);
+    appdb_stmt_close($stmt);
 
     $cookieValue = $selector . ":" . $validator;
     if (!setcookie("pupmarket_remember", $cookieValue, rememberCookieOptions(time() + (30 * 24 * 60 * 60)))) {
         error_log("Unable to set the remember-me cookie.");
-        $deleteStmt = mysqli_prepare($connection, "DELETE FROM remember_tokens WHERE selector = ?");
+        $deleteStmt = appdb_prepare($connection, "DELETE FROM remember_tokens WHERE selector = ?");
         if ($deleteStmt) {
-            mysqli_stmt_bind_param($deleteStmt, "s", $selector);
-            mysqli_stmt_execute($deleteStmt);
-            mysqli_stmt_close($deleteStmt);
+            appdb_stmt_bind_param($deleteStmt, "s", $selector);
+            appdb_stmt_execute($deleteStmt);
+            appdb_stmt_close($deleteStmt);
         } else {
             error_log("Unable to remove a remember token after cookie creation failed.");
         }
@@ -162,12 +154,12 @@ function restoreRememberedSession(): void
     }
 
     $connection = rememberDatabaseConnection();
-    $stmt = mysqli_prepare(
+    $stmt = appdb_prepare(
         $connection,
         "SELECT rt.user_id, rt.token_hash, u.full_name, u.username
          FROM remember_tokens rt
          INNER JOIN users u ON u.user_id = rt.user_id
-         WHERE rt.selector = ? AND rt.expires_at > UTC_TIMESTAMP()
+         WHERE rt.selector = ? AND rt.expires_at > CURRENT_TIMESTAMP
          LIMIT 1"
     );
     if (!$stmt) {
@@ -175,10 +167,10 @@ function restoreRememberedSession(): void
         return;
     }
 
-    mysqli_stmt_bind_param($stmt, "s", $parts[0]);
-    if (!mysqli_stmt_execute($stmt)) {
-        error_log("Unable to look up remember token: " . mysqli_stmt_error($stmt));
-        mysqli_stmt_close($stmt);
+    appdb_stmt_bind_param($stmt, "s", $parts[0]);
+    if (!appdb_stmt_execute($stmt)) {
+        error_log("Unable to look up remember token: " . appdb_stmt_error($stmt));
+        appdb_stmt_close($stmt);
         return;
     }
 
@@ -186,9 +178,9 @@ function restoreRememberedSession(): void
     $tokenHash = "";
     $fullName = "";
     $username = "";
-    mysqli_stmt_bind_result($stmt, $userId, $tokenHash, $fullName, $username);
-    $found = mysqli_stmt_fetch($stmt);
-    mysqli_stmt_close($stmt);
+    appdb_stmt_bind_result($stmt, $userId, $tokenHash, $fullName, $username);
+    $found = appdb_stmt_fetch($stmt);
+    appdb_stmt_close($stmt);
 
     if (!$found || !hash_equals($tokenHash, hash("sha256", $parts[1]))) {
         if (!forgetRememberedLogin($connection)) {
@@ -226,7 +218,7 @@ function isAdmin(): bool
     }
 
     $connection = rememberDatabaseConnection();
-    $stmt = mysqli_prepare(
+    $stmt = appdb_prepare(
         $connection,
         "SELECT is_admin FROM users WHERE user_id = ? LIMIT 1"
     );
@@ -235,18 +227,19 @@ function isAdmin(): bool
         return false;
     }
 
-    mysqli_stmt_bind_param($stmt, "i", $userId);
-    if (!mysqli_stmt_execute($stmt)) {
-        error_log("Unable to check administrator access: " . mysqli_stmt_error($stmt));
-        mysqli_stmt_close($stmt);
+    appdb_stmt_bind_param($stmt, "i", $userId);
+    if (!appdb_stmt_execute($stmt)) {
+        error_log("Unable to check administrator access: " . appdb_stmt_error($stmt));
+        appdb_stmt_close($stmt);
         return false;
     }
 
     $isAdmin = 0;
-    mysqli_stmt_bind_result($stmt, $isAdmin);
-    $found = mysqli_stmt_fetch($stmt);
-    mysqli_stmt_close($stmt);
-    $adminStatusByUser[$userId] = $found && (int) $isAdmin === 1;
+    appdb_stmt_bind_result($stmt, $isAdmin);
+    $found = appdb_stmt_fetch($stmt);
+    appdb_stmt_close($stmt);
+    $adminStatusByUser[$userId] = $found &&
+        ($isAdmin === true || $isAdmin === 1 || $isAdmin === "1" || $isAdmin === "t" || $isAdmin === "true");
 
     return $adminStatusByUser[$userId];
 }

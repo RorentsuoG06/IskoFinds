@@ -30,44 +30,44 @@ if ($newPassword !== $confirmPassword) {
     exit;
 }
 
-$stmt = mysqli_prepare($conn, "SELECT password FROM users WHERE user_id = ? LIMIT 1");
+$stmt = appdb_prepare($conn, "SELECT password FROM users WHERE user_id = ? LIMIT 1");
 if (!$stmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../profile.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($stmt, "i", $userId);
-mysqli_stmt_execute($stmt);
+appdb_stmt_bind_param($stmt, "i", $userId);
+appdb_stmt_execute($stmt);
 $passwordHash = "";
-mysqli_stmt_bind_result($stmt, $passwordHash);
+appdb_stmt_bind_result($stmt, $passwordHash);
 
-if (!mysqli_stmt_fetch($stmt) || !password_verify($currentPassword, $passwordHash)) {
-    mysqli_stmt_close($stmt);
-    mysqli_close($conn);
+if (!appdb_stmt_fetch($stmt) || !password_verify($currentPassword, $passwordHash)) {
+    appdb_stmt_close($stmt);
+    appdb_close($conn);
     header("Location: ../profile.php?status=pw_current");
     exit;
 }
-mysqli_stmt_close($stmt);
+appdb_stmt_close($stmt);
 
 $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
-$updateStmt = mysqli_prepare($conn, "UPDATE users SET password = ? WHERE user_id = ?");
+$updateStmt = appdb_prepare($conn, "UPDATE users SET password = ? WHERE user_id = ?");
 if (!$updateStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../profile.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($updateStmt, "si", $newHash, $userId);
-if (mysqli_stmt_execute($updateStmt)) {
-    mysqli_stmt_close($updateStmt);
-    mysqli_close($conn);
+appdb_stmt_bind_param($updateStmt, "si", $newHash, $userId);
+if (appdb_stmt_execute($updateStmt)) {
+    appdb_stmt_close($updateStmt);
+    appdb_close($conn);
     header("Location: ../profile.php?status=password_updated");
     exit;
 }
 
-mysqli_stmt_close($updateStmt);
-mysqli_close($conn);
+appdb_stmt_close($updateStmt);
+appdb_close($conn);
 header("Location: ../profile.php?status=failed");
 exit;
 ?>

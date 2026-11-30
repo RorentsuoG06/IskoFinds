@@ -4,19 +4,19 @@ declare(strict_types=1);
 /**
  * Ensures new marketplace feature columns/tables exist on an existing MySQL database.
  */
-function ensureMarketplaceFeatureSchema(mysqli $conn): void
+function ensureMarketplaceFeatureSchema(AppDatabaseConnection $conn): void
 {
     static $ensured = false;
-    if ($ensured) {
+    if ($ensured || $conn->driver() === "pgsql") {
         return;
     }
 
-    $colResult = mysqli_query($conn, "SHOW COLUMNS FROM marketplace_listings LIKE 'transaction_type'");
-    if ($colResult instanceof mysqli_result) {
-        $hasColumn = mysqli_num_rows($colResult) > 0;
-        mysqli_free_result($colResult);
+    $colResult = appdb_query($conn, "SHOW COLUMNS FROM marketplace_listings LIKE 'transaction_type'");
+    if ($colResult instanceof AppDatabaseResult) {
+        $hasColumn = appdb_num_rows($colResult) > 0;
+        appdb_free_result($colResult);
         if (!$hasColumn) {
-            mysqli_query(
+            appdb_query(
                 $conn,
                 "ALTER TABLE marketplace_listings
                  ADD COLUMN transaction_type VARCHAR(20) NOT NULL DEFAULT 'Selling' AFTER price,
@@ -25,7 +25,7 @@ function ensureMarketplaceFeatureSchema(mysqli $conn): void
         }
     }
 
-    mysqli_query(
+    appdb_query(
         $conn,
         "CREATE TABLE IF NOT EXISTS marketplace_listing_images (
             image_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -39,7 +39,7 @@ function ensureMarketplaceFeatureSchema(mysqli $conn): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
     );
 
-    mysqli_query(
+    appdb_query(
         $conn,
         "CREATE TABLE IF NOT EXISTS marketplace_comments (
             comment_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -59,12 +59,12 @@ function ensureMarketplaceFeatureSchema(mysqli $conn): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
     );
 
-    $parentColumnResult = mysqli_query($conn, "SHOW COLUMNS FROM marketplace_comments LIKE 'parent_comment_id'");
-    if ($parentColumnResult instanceof mysqli_result) {
-        $hasParentColumn = mysqli_num_rows($parentColumnResult) > 0;
-        mysqli_free_result($parentColumnResult);
+    $parentColumnResult = appdb_query($conn, "SHOW COLUMNS FROM marketplace_comments LIKE 'parent_comment_id'");
+    if ($parentColumnResult instanceof AppDatabaseResult) {
+        $hasParentColumn = appdb_num_rows($parentColumnResult) > 0;
+        appdb_free_result($parentColumnResult);
         if (!$hasParentColumn) {
-            mysqli_query(
+            appdb_query(
                 $conn,
                 "ALTER TABLE marketplace_comments
                  ADD COLUMN parent_comment_id BIGINT UNSIGNED NULL AFTER listing_id,
@@ -76,7 +76,7 @@ function ensureMarketplaceFeatureSchema(mysqli $conn): void
         }
     }
 
-    mysqli_query(
+    appdb_query(
         $conn,
         "CREATE TABLE IF NOT EXISTS marketplace_seller_ratings (
             rating_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

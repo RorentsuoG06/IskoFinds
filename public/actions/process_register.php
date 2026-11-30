@@ -63,26 +63,26 @@ $checkQuery = "SELECT user_id
                WHERE email = ?
                LIMIT 1";
 
-$checkStmt = mysqli_prepare($conn, $checkQuery);
+$checkStmt = appdb_prepare($conn, $checkQuery);
 
 if (!$checkStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../register.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($checkStmt, "s", $email);
-mysqli_stmt_execute($checkStmt);
-mysqli_stmt_store_result($checkStmt);
+appdb_stmt_bind_param($checkStmt, "s", $email);
+appdb_stmt_execute($checkStmt);
+appdb_stmt_store_result($checkStmt);
 
-if (mysqli_stmt_num_rows($checkStmt) > 0) {
-    mysqli_stmt_close($checkStmt);
-    mysqli_close($conn);
+if (appdb_stmt_num_rows($checkStmt) > 0) {
+    appdb_stmt_close($checkStmt);
+    appdb_close($conn);
     header("Location: ../register.php?status=exists");
     exit;
 }
 
-mysqli_stmt_close($checkStmt);
+appdb_stmt_close($checkStmt);
 
 /* Verify the latest unexpired OTP for this email. */
 $otpQuery = "SELECT otp_id, otp_hash, attempts
@@ -91,49 +91,49 @@ $otpQuery = "SELECT otp_id, otp_hash, attempts
              ORDER BY otp_id DESC
              LIMIT 1";
 
-$otpStmt = mysqli_prepare($conn, $otpQuery);
+$otpStmt = appdb_prepare($conn, $otpQuery);
 
 if (!$otpStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../register.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($otpStmt, "s", $email);
-mysqli_stmt_execute($otpStmt);
+appdb_stmt_bind_param($otpStmt, "s", $email);
+appdb_stmt_execute($otpStmt);
 
 $otpId = 0;
 $otpHash = "";
 $attempts = 0;
 
-mysqli_stmt_bind_result($otpStmt, $otpId, $otpHash, $attempts);
+appdb_stmt_bind_result($otpStmt, $otpId, $otpHash, $attempts);
 
-if (!mysqli_stmt_fetch($otpStmt)) {
-    mysqli_stmt_close($otpStmt);
-    mysqli_close($conn);
+if (!appdb_stmt_fetch($otpStmt)) {
+    appdb_stmt_close($otpStmt);
+    appdb_close($conn);
     header("Location: ../register.php?status=otp_expired");
     exit;
 }
 
-mysqli_stmt_close($otpStmt);
+appdb_stmt_close($otpStmt);
 
 if ((int) $attempts >= 5) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../register.php?status=otp_attempts");
     exit;
 }
 
 if (!password_verify($otp, $otpHash)) {
-    $attemptStmt = mysqli_prepare(
+    $attemptStmt = appdb_prepare(
         $conn,
         "UPDATE email_otps SET attempts = attempts + 1 WHERE otp_id = ?"
     );
     if ($attemptStmt) {
-        mysqli_stmt_bind_param($attemptStmt, "i", $otpId);
-        mysqli_stmt_execute($attemptStmt);
-        mysqli_stmt_close($attemptStmt);
+        appdb_stmt_bind_param($attemptStmt, "i", $otpId);
+        appdb_stmt_execute($attemptStmt);
+        appdb_stmt_close($attemptStmt);
     }
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../register.php?status=otp_invalid");
     exit;
 }
@@ -148,15 +148,15 @@ $query = "INSERT INTO users
           (full_name, email, username, password)
           VALUES (?, ?, ?, ?)";
 
-$stmt = mysqli_prepare($conn, $query);
+$stmt = appdb_prepare($conn, $query);
 
 if (!$stmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../register.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param(
+appdb_stmt_bind_param(
     $stmt,
     "ssss",
     $fullName,
@@ -165,24 +165,24 @@ mysqli_stmt_bind_param(
     $passwordHash
 );
 
-if (mysqli_stmt_execute($stmt)) {
-    mysqli_stmt_close($stmt);
+if (appdb_stmt_execute($stmt)) {
+    appdb_stmt_close($stmt);
 
-    $cleanupStmt = mysqli_prepare($conn, "DELETE FROM email_otps WHERE email = ?");
+    $cleanupStmt = appdb_prepare($conn, "DELETE FROM email_otps WHERE email = ?");
     if ($cleanupStmt) {
-        mysqli_stmt_bind_param($cleanupStmt, "s", $email);
-        mysqli_stmt_execute($cleanupStmt);
-        mysqli_stmt_close($cleanupStmt);
+        appdb_stmt_bind_param($cleanupStmt, "s", $email);
+        appdb_stmt_execute($cleanupStmt);
+        appdb_stmt_close($cleanupStmt);
     }
 
     unset($_SESSION["register_old"]);
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../login.php?registered=1");
     exit;
 }
 
-mysqli_stmt_close($stmt);
-mysqli_close($conn);
+appdb_stmt_close($stmt);
+appdb_close($conn);
 header("Location: ../register.php?status=failed");
 exit;
 ?>

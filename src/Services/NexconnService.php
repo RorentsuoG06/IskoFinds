@@ -1,8 +1,8 @@
 <?php
 
-function nexconnUserId(mysqli $connection, int $userId): ?string
+function nexconnUserId(AppDatabaseConnection $connection, int $userId): ?string
 {
-    $selectStmt = mysqli_prepare(
+    $selectStmt = appdb_prepare(
         $connection,
         "SELECT nexconn_user_id FROM users WHERE user_id = ? LIMIT 1"
     );
@@ -11,17 +11,17 @@ function nexconnUserId(mysqli $connection, int $userId): ?string
         return null;
     }
 
-    mysqli_stmt_bind_param($selectStmt, "i", $userId);
-    if (!mysqli_stmt_execute($selectStmt)) {
-        error_log("Unable to look up Nexconn identity: " . mysqli_stmt_error($selectStmt));
-        mysqli_stmt_close($selectStmt);
+    appdb_stmt_bind_param($selectStmt, "i", $userId);
+    if (!appdb_stmt_execute($selectStmt)) {
+        error_log("Unable to look up Nexconn identity: " . appdb_stmt_error($selectStmt));
+        appdb_stmt_close($selectStmt);
         return null;
     }
 
     $nexconnUserId = null;
-    mysqli_stmt_bind_result($selectStmt, $nexconnUserId);
-    $found = mysqli_stmt_fetch($selectStmt);
-    mysqli_stmt_close($selectStmt);
+    appdb_stmt_bind_result($selectStmt, $nexconnUserId);
+    $found = appdb_stmt_fetch($selectStmt);
+    appdb_stmt_close($selectStmt);
 
     if (!$found) {
         return null;
@@ -34,7 +34,7 @@ function nexconnUserId(mysqli $connection, int $userId): ?string
         return null;
     }
 
-    $updateStmt = mysqli_prepare(
+    $updateStmt = appdb_prepare(
         $connection,
         "UPDATE users
          SET nexconn_user_id = ?
@@ -47,23 +47,23 @@ function nexconnUserId(mysqli $connection, int $userId): ?string
 
     for ($attempt = 0; $attempt < 3; $attempt++) {
         $candidate = bin2hex(random_bytes(16));
-        mysqli_stmt_bind_param($updateStmt, "si", $candidate, $userId);
-        if (!mysqli_stmt_execute($updateStmt)) {
-            error_log("Unable to save Nexconn identity: " . mysqli_stmt_error($updateStmt));
-            mysqli_stmt_close($updateStmt);
+        appdb_stmt_bind_param($updateStmt, "si", $candidate, $userId);
+        if (!appdb_stmt_execute($updateStmt)) {
+            error_log("Unable to save Nexconn identity: " . appdb_stmt_error($updateStmt));
+            appdb_stmt_close($updateStmt);
             return null;
         }
 
-        if (mysqli_stmt_affected_rows($updateStmt) > 0) {
-            mysqli_stmt_close($updateStmt);
+        if (appdb_stmt_affected_rows($updateStmt) > 0) {
+            appdb_stmt_close($updateStmt);
             return $candidate;
         }
 
-        mysqli_stmt_close($updateStmt);
+        appdb_stmt_close($updateStmt);
         return nexconnUserId($connection, $userId);
     }
 
-    mysqli_stmt_close($updateStmt);
+    appdb_stmt_close($updateStmt);
     error_log("Unable to allocate a unique Nexconn identity.");
     return null;
 }

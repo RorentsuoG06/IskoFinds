@@ -24,27 +24,27 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
 $query = "INSERT INTO inquiries (name, email, subject, message)
           VALUES (?, ?, ?, ?)";
 
-$stmt = mysqli_prepare($conn, $query);
+$stmt = appdb_prepare($conn, $query);
 
 if (!$stmt) {
     header("Location: ../contact.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($stmt, "ssss", $name, $email, $subject, $message);
+appdb_stmt_bind_param($stmt, "ssss", $name, $email, $subject, $message);
 
-if (mysqli_stmt_execute($stmt)) {
-    mysqli_stmt_close($stmt);
-    if (isset($conn) && $conn instanceof mysqli) {
-        mysqli_close($conn);
+if (appdb_stmt_execute($stmt)) {
+    appdb_stmt_close($stmt);
+    if (isset($conn) && $conn instanceof AppDatabaseConnection) {
+        appdb_close($conn);
     }
     header("Location: ../contact.php?status=success");
     exit;
 }
 
-mysqli_stmt_close($stmt);
-if (isset($conn) && $conn instanceof mysqli) {
-    mysqli_close($conn);
+appdb_stmt_close($stmt);
+if (isset($conn) && $conn instanceof AppDatabaseConnection) {
+    appdb_close($conn);
 }
 header("Location: ../contact.php?status=failed");
 exit;

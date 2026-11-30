@@ -38,6 +38,6 @@ class User extends Model
         $stmt = $this->db()->prepare("SELECT is_admin FROM users WHERE user_id = :id LIMIT 1");
         $stmt->execute(["id" => $userId]);
         $value = $stmt->fetchColumn();
-        return (int) $value === 1;
+        return $value === true || $value === 1 || $value === "1" || $value === "t" || $value === "true";
     }
 }

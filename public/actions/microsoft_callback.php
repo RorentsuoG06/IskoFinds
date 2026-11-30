@@ -87,7 +87,7 @@ if (
     !filter_var($email, FILTER_VALIDATE_EMAIL) ||
     !str_ends_with($email, "@iskolarngbayan.pup.edu.ph")
 ) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../login.php?status=email");
     exit;
 }
@@ -97,53 +97,53 @@ if ($fullName === "") {
 }
 
 /* Look up existing user or create one on first Microsoft sign-in. */
-$selectStmt = mysqli_prepare(
+$selectStmt = appdb_prepare(
     $conn,
     "SELECT user_id, full_name, username FROM users WHERE email = ? LIMIT 1"
 );
 if (!$selectStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../login.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($selectStmt, "s", $email);
-mysqli_stmt_execute($selectStmt);
+appdb_stmt_bind_param($selectStmt, "s", $email);
+appdb_stmt_execute($selectStmt);
 
 $userId = 0;
 $dbFullName = "";
 $dbUsername = "";
-mysqli_stmt_bind_result($selectStmt, $userId, $dbFullName, $dbUsername);
+appdb_stmt_bind_result($selectStmt, $userId, $dbFullName, $dbUsername);
 
-if (!mysqli_stmt_fetch($selectStmt)) {
-    mysqli_stmt_close($selectStmt);
+if (!appdb_stmt_fetch($selectStmt)) {
+    appdb_stmt_close($selectStmt);
 
     $dbUsername = "pup_" . bin2hex(random_bytes(12));
     $randomPasswordHash = password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT);
 
-    $insertStmt = mysqli_prepare(
+    $insertStmt = appdb_prepare(
         $conn,
         "INSERT INTO users (full_name, email, username, password) VALUES (?, ?, ?, ?)"
     );
     if (!$insertStmt) {
-        mysqli_close($conn);
+        appdb_close($conn);
         header("Location: ../login.php?status=failed");
         exit;
     }
 
-    mysqli_stmt_bind_param($insertStmt, "ssss", $fullName, $email, $dbUsername, $randomPasswordHash);
-    if (!mysqli_stmt_execute($insertStmt)) {
-        mysqli_stmt_close($insertStmt);
-        mysqli_close($conn);
+    appdb_stmt_bind_param($insertStmt, "ssss", $fullName, $email, $dbUsername, $randomPasswordHash);
+    if (!appdb_stmt_execute($insertStmt)) {
+        appdb_stmt_close($insertStmt);
+        appdb_close($conn);
         header("Location: ../login.php?status=failed");
         exit;
     }
 
-    $userId = mysqli_insert_id($conn);
+    $userId = appdb_insert_id($conn);
     $dbFullName = $fullName;
-    mysqli_stmt_close($insertStmt);
+    appdb_stmt_close($insertStmt);
 } else {
-    mysqli_stmt_close($selectStmt);
+    appdb_stmt_close($selectStmt);
 }
 
 $rememberMe = !empty($_SESSION["remember_login"]);
@@ -151,12 +151,12 @@ unset($_SESSION["remember_login"]);
 
 if ($rememberMe) {
     if (!issueRememberedLogin($conn, (int) $userId)) {
-        mysqli_close($conn);
+        appdb_close($conn);
         header("Location: ../login.php?status=remember_failed");
         exit;
     }
 } elseif (isset($_COOKIE["pupmarket_remember"]) && !forgetRememberedLogin($conn)) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../login.php?status=remember_failed");
     exit;
 }
@@ -167,7 +167,7 @@ $_SESSION["full_name"] = $dbFullName;
 $_SESSION["username"] = $dbUsername;
 $_SESSION["login_success"] = true;
 
-mysqli_close($conn);
+appdb_close($conn);
 
 header("Location: ../index.php");
 exit;

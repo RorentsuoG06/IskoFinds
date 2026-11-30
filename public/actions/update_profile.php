@@ -27,37 +27,37 @@ if (!preg_match("/^[A-Za-z0-9_]{3,30}$/", $username)) {
 }
 
 /* Check username uniqueness excluding the current user. */
-$checkStmt = mysqli_prepare(
+$checkStmt = appdb_prepare(
     $conn,
     "SELECT user_id FROM users WHERE username = ? AND user_id != ? LIMIT 1"
 );
 if (!$checkStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../profile.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param($checkStmt, "si", $username, $userId);
-mysqli_stmt_execute($checkStmt);
-mysqli_stmt_store_result($checkStmt);
+appdb_stmt_bind_param($checkStmt, "si", $username, $userId);
+appdb_stmt_execute($checkStmt);
+appdb_stmt_store_result($checkStmt);
 
-if (mysqli_stmt_num_rows($checkStmt) > 0) {
-    mysqli_stmt_close($checkStmt);
-    mysqli_close($conn);
+if (appdb_stmt_num_rows($checkStmt) > 0) {
+    appdb_stmt_close($checkStmt);
+    appdb_close($conn);
     header("Location: ../profile.php?status=username_taken");
     exit;
 }
-mysqli_stmt_close($checkStmt);
+appdb_stmt_close($checkStmt);
 
 /* Fetch current avatar_path in case we replace it. */
 $currentAvatar = null;
-$avatarStmt = mysqli_prepare($conn, "SELECT avatar_path FROM users WHERE user_id = ? LIMIT 1");
+$avatarStmt = appdb_prepare($conn, "SELECT avatar_path FROM users WHERE user_id = ? LIMIT 1");
 if ($avatarStmt) {
-    mysqli_stmt_bind_param($avatarStmt, "i", $userId);
-    mysqli_stmt_execute($avatarStmt);
-    mysqli_stmt_bind_result($avatarStmt, $currentAvatar);
-    mysqli_stmt_fetch($avatarStmt);
-    mysqli_stmt_close($avatarStmt);
+    appdb_stmt_bind_param($avatarStmt, "i", $userId);
+    appdb_stmt_execute($avatarStmt);
+    appdb_stmt_bind_result($avatarStmt, $currentAvatar);
+    appdb_stmt_fetch($avatarStmt);
+    appdb_stmt_close($avatarStmt);
 }
 
 $newAvatarPath = $currentAvatar;
@@ -65,7 +65,7 @@ $newAvatarPath = $currentAvatar;
 if (isset($_FILES["avatar"]) && $_FILES["avatar"]["error"] !== UPLOAD_ERR_NO_FILE) {
     $file = $_FILES["avatar"];
     if ($file["error"] !== UPLOAD_ERR_OK || $file["size"] > 2 * 1024 * 1024) {
-        mysqli_close($conn);
+        appdb_close($conn);
         header("Location: ../profile.php?status=avatar_invalid");
         exit;
     }
@@ -79,7 +79,7 @@ if (isset($_FILES["avatar"]) && $_FILES["avatar"]["error"] !== UPLOAD_ERR_NO_FIL
     ];
 
     if (!isset($allowedTypes[$mimeType])) {
-        mysqli_close($conn);
+        appdb_close($conn);
         header("Location: ../profile.php?status=avatar_invalid");
         exit;
     }
@@ -93,7 +93,7 @@ if (isset($_FILES["avatar"]) && $_FILES["avatar"]["error"] !== UPLOAD_ERR_NO_FIL
     $destination = $uploadDir . "/" . $filename;
 
     if (!move_uploaded_file($file["tmp_name"], $destination)) {
-        mysqli_close($conn);
+        appdb_close($conn);
         header("Location: ../profile.php?status=failed");
         exit;
     }
@@ -112,7 +112,7 @@ $courseYearParam = $courseYear !== "" ? mb_substr($courseYear, 0, 100) : null;
 $contactInfoParam = $contactInfo !== "" ? mb_substr($contactInfo, 0, 100) : null;
 $bioParam = $bio !== "" ? mb_substr($bio, 0, 255) : null;
 
-$updateStmt = mysqli_prepare(
+$updateStmt = appdb_prepare(
     $conn,
     "UPDATE users
      SET full_name = ?, username = ?, course_year = ?, contact_info = ?, bio = ?, avatar_path = ?
@@ -120,12 +120,12 @@ $updateStmt = mysqli_prepare(
 );
 
 if (!$updateStmt) {
-    mysqli_close($conn);
+    appdb_close($conn);
     header("Location: ../profile.php?status=failed");
     exit;
 }
 
-mysqli_stmt_bind_param(
+appdb_stmt_bind_param(
     $updateStmt,
     "ssssssi",
     $fullName,
@@ -137,17 +137,17 @@ mysqli_stmt_bind_param(
     $userId
 );
 
-if (mysqli_stmt_execute($updateStmt)) {
+if (appdb_stmt_execute($updateStmt)) {
     $_SESSION["full_name"] = $fullName;
     $_SESSION["username"] = $username;
-    mysqli_stmt_close($updateStmt);
-    mysqli_close($conn);
+    appdb_stmt_close($updateStmt);
+    appdb_close($conn);
     header("Location: ../profile.php?status=profile_updated");
     exit;
 }
 
-mysqli_stmt_close($updateStmt);
-mysqli_close($conn);
+appdb_stmt_close($updateStmt);
+appdb_close($conn);
 header("Location: ../profile.php?status=failed");
 exit;
 ?>
