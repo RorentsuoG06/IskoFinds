@@ -17,6 +17,8 @@ if (!isset($currentPage)) {
 
     <title><?= htmlspecialchars($pageTitle) ?></title>
 
+    <link rel="icon" type="image/png" href="images/pupmarket-logo.png">
+
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
           rel="stylesheet">
 
@@ -24,31 +26,55 @@ if (!isset($currentPage)) {
           href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
     <link rel="stylesheet"
-          href="assets/css/custom.css?v=16">
+          href="assets/css/custom.css?v=21">
 </head>
 <body>
 
-<nav class="navbar navbar-expand-lg navbar-dark bg-pup sticky-top">
+<?php
+$isLoggedIn = isset($_SESSION['user_id']);
+$isAdminUser = $isLoggedIn && isAdmin();
+$navCsrfToken = $isLoggedIn ? csrfToken() : "";
+?>
+
+<nav class="navbar navbar-expand-lg navbar-dark pup-navbar sticky-top"
+     id="pupMainNavbar"
+     data-authenticated="<?= $isLoggedIn ? 'true' : 'false' ?>"
+     data-current-page="<?= htmlspecialchars($currentPage) ?>"
+     data-csrf-token="<?= htmlspecialchars($navCsrfToken) ?>">
     <div class="container">
 
-        <a class="navbar-brand fw-bold" href="index.php">
-            <i class="bi bi-shop"></i> PUPMarket
+        <a class="navbar-brand pup-brand" href="index.php">
+            <img src="images/pupmarket-logo.png"
+                 alt="PUPMarket logo"
+                 class="pup-brand-logo"
+                 width="34"
+                 height="34">
+            <span class="pup-brand-text">PUP<span>Market</span></span>
         </a>
 
-        <button class="navbar-toggler"
-                type="button"
-                data-bs-toggle="collapse"
-                data-bs-target="#navbarNav"
-                aria-controls="navbarNav"
-                aria-expanded="false"
-                aria-label="Toggle navigation">
-
-            <span class="navbar-toggler-icon"></span>
-        </button>
+        <div class="d-flex align-items-center gap-2 d-lg-none">
+            <?php if ($isLoggedIn): ?>
+                <a class="pup-mobile-chat-btn <?= $currentPage === 'chats' ? 'active' : '' ?>"
+                   href="chats.php"
+                   aria-label="Chats">
+                    <i class="bi bi-chat-dots-fill"></i>
+                    <span class="nav-chat-badge d-none" data-nav-chat-badge aria-live="polite">0</span>
+                </a>
+            <?php endif; ?>
+            <button class="navbar-toggler pup-toggler"
+                    type="button"
+                    data-bs-toggle="collapse"
+                    data-bs-target="#navbarNav"
+                    aria-controls="navbarNav"
+                    aria-expanded="false"
+                    aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+        </div>
 
         <div class="collapse navbar-collapse" id="navbarNav">
 
-            <ul class="navbar-nav ms-auto">
+            <ul class="navbar-nav pup-nav-primary mx-lg-auto">
 
                 <li class="nav-item">
                     <a class="nav-link <?= $currentPage === 'home' ? 'active' : '' ?>"
@@ -64,16 +90,23 @@ if (!isset($currentPage)) {
                     </a>
                 </li>
 
-                <?php if (isset($_SESSION['user_id'])): ?>
+                <?php if ($isLoggedIn): ?>
                     <li class="nav-item">
                         <a class="nav-link <?= $currentPage === 'my_listings' ? 'active' : '' ?>"
                            href="my_listings.php">
                             My Listings
                         </a>
                     </li>
+
+                    <li class="nav-item">
+                        <a class="nav-link <?= $currentPage === 'transactions' ? 'active' : '' ?>"
+                           href="transactions.php">
+                            Transactions
+                        </a>
+                    </li>
                 <?php endif; ?>
 
-                <?php if (isset($_SESSION['user_id']) && isAdmin()): ?>
+                <?php if ($isAdminUser): ?>
                     <li class="nav-item">
                         <a class="nav-link <?= $currentPage === 'moderation' ? 'active' : '' ?>"
                            href="moderation.php">
@@ -96,39 +129,49 @@ if (!isset($currentPage)) {
                     </a>
                 </li>
 
-                <?php if (isset($_SESSION['user_id'])): ?>
+            </ul>
+
+            <ul class="navbar-nav pup-nav-actions align-items-lg-center">
+
+                <?php if ($isLoggedIn): ?>
 
                     <li class="nav-item">
-                        <a class="nav-link <?= $currentPage === 'chats' ? 'active' : '' ?>"
-                           href="chats.php">
-                            <i class="bi bi-chat-dots"></i>
-                            Chats
+                        <a class="nav-link pup-nav-pill pup-nav-chat-link <?= $currentPage === 'chats' ? 'active' : '' ?>"
+                           href="chats.php"
+                           id="navChatsLink">
+                            <i class="bi bi-chat-dots-fill"></i>
+                            <span>Chats</span>
+                            <span class="nav-chat-badge d-none"
+                                  id="navChatBadge"
+                                  data-nav-chat-badge
+                                  aria-live="polite"
+                                  aria-label="Unread chat messages">0</span>
                         </a>
                     </li>
 
                     <li class="nav-item">
-                        <a class="nav-link <?= $currentPage === 'profile' ? 'active' : '' ?>"
+                        <a class="nav-link pup-nav-pill <?= $currentPage === 'profile' ? 'active' : '' ?>"
                            href="profile.php">
                             <i class="bi bi-person-circle"></i>
-                            Profile
+                            <span>Profile</span>
                         </a>
                     </li>
 
-                    <li class="nav-item ms-lg-2">
-                        <a class="btn btn-warning fw-bold"
+                    <li class="nav-item ms-lg-1">
+                        <a class="btn pup-nav-cta fw-bold"
                            href="logout.php">
                             <i class="bi bi-box-arrow-right"></i>
-                            Sign Out
+                            <span>Sign Out</span>
                         </a>
                     </li>
 
                 <?php else: ?>
 
-                    <li class="nav-item ms-lg-2">
-                        <a class="btn btn-warning fw-bold"
+                    <li class="nav-item ms-lg-1">
+                        <a class="btn pup-nav-cta fw-bold"
                            href="login.php">
-                            <i class="bi bi-person"></i>
-                            Login
+                            <i class="bi bi-person-fill"></i>
+                            <span>Login</span>
                         </a>
                     </li>
 
@@ -139,3 +182,7 @@ if (!isset($currentPage)) {
         </div>
     </div>
 </nav>
+
+<?php if ($isLoggedIn): ?>
+<div class="pup-chat-toast-container" id="navChatToastContainer" aria-live="polite" aria-atomic="true"></div>
+<?php endif; ?>

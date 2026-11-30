@@ -106,6 +106,7 @@ final class AppDatabaseConnection
             "marketplace_reports" => "report_id",
             "chat_user_blocks" => "block_id",
             "chat_flagged_messages" => "flag_id",
+            "marketplace_transactions" => "transaction_id",
             "email_otps" => "otp_id",
             "password_resets" => "reset_id",
         ];

@@ -3,6 +3,7 @@ require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/NexconnService.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/StorageService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -30,18 +31,51 @@ function productsBindQueryParams(AppDatabaseStatement $statement, string $types,
 
 function removeUploadedProductImage(string $imagePath): void
 {
-    if (!preg_match(
-        '#^uploads/products/([a-f0-9]{32}\.(?:jpg|png|webp))$#',
-        str_replace("\\", "/", $imagePath),
-        $matches
-    )) {
-        return;
+    storageDeleteImage($imagePath);
+}
+
+function productsTransactionSchemaReady(AppDatabaseConnection $conn): ?bool
+{
+    $isPostgres = $conn->driver() === "pgsql";
+    $stmt = appdb_prepare(
+        $conn,
+        $isPostgres
+        ? "SELECT to_regclass('public.marketplace_transactions') IS NOT NULL AS available"
+        : "SHOW TABLES LIKE ?"
+    );
+    if (!$stmt) {
+        error_log("Unable to prepare marketplace transaction schema check.");
+        return null;
     }
 
-    $filePath = __DIR__ . "/../uploads/products/" . $matches[1];
-    if (is_file($filePath) && !unlink($filePath)) {
-        error_log("Unable to remove an unused marketplace product image.");
+    if (!$isPostgres) {
+        $tableName = "marketplace_transactions";
+        appdb_stmt_bind_param($stmt, "s", $tableName);
     }
+    if (!appdb_stmt_execute($stmt)) {
+        error_log("Unable to check marketplace transaction schema: " . appdb_stmt_error($stmt));
+        appdb_stmt_close($stmt);
+        return null;
+    }
+
+    if ($isPostgres) {
+        $result = appdb_stmt_get_result($stmt);
+        $row = $result ? appdb_fetch_assoc($result) : null;
+        if ($result) {
+            appdb_free_result($result);
+        }
+        appdb_stmt_close($stmt);
+        if ($row === null || !array_key_exists("available", $row)) {
+            error_log("Unable to read marketplace transaction schema status.");
+            return null;
+        }
+        return in_array($row["available"], [true, 1, "1", "t", "true"], true);
+    }
+
+    appdb_stmt_store_result($stmt);
+    $ready = appdb_stmt_num_rows($stmt) > 0;
+    appdb_stmt_close($stmt);
+    return $ready;
 }
 
 /**
@@ -184,6 +218,12 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         productsJsonResponse(401, ["success" => false, "message" => "Sign in to view your listings."]);
     }
 
+    $transactionsEnabled = productsTransactionSchemaReady($conn);
+    if ($transactionsEnabled === null) {
+        appdb_close($conn);
+        productsJsonResponse(500, ["success" => false, "message" => "Unable to verify transaction setup."]);
+    }
+
     $search = trim((string) ($_GET["q"] ?? ""));
     $category = trim((string) ($_GET["category"] ?? "all"));
     $transactionType = trim((string) ($_GET["transaction_type"] ?? "all"));
@@ -218,6 +258,20 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $filters = [];
     $filterParams = [];
     $filterTypes = "";
+    if (!$mineOnly && $transactionsEnabled) {
+        $filters[] = "NOT EXISTS (
+            SELECT 1
+            FROM marketplace_transactions AS transaction_record
+            WHERE transaction_record.listing_id = l.listing_id
+              AND (
+                  transaction_record.status IN ('pending', 'accepted')
+                  OR (
+                      transaction_record.status = 'completed'
+                      AND transaction_record.transaction_type IN ('Selling', 'Trading')
+                  )
+              )
+        )";
+    }
     if ($mineOnly) {
         $filters[] = "l.seller_user_id = ?";
         $filterParams[] = $viewerId;
@@ -271,10 +325,10 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $queryParams = array_merge($filterParams, [$perPage, $offset]);
     $queryTypes = $filterTypes . "ii";
     $query = "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
-                     l.transaction_type AS transactionType, l.category,
+                     l.transaction_type AS transaction_type, l.category,
                      l.item_condition, l.description,
                      l.image_path AS image, u.full_name AS seller,
-                     u.nexconn_user_id AS sellerUserId"
+                     u.nexconn_user_id AS seller_nexconn_id"
         . $fromSql . $whereSql .
         " ORDER BY " . $sortOptions[$sort] . " LIMIT ? OFFSET ?";
     $listStmt = appdb_prepare($conn, $query);
@@ -325,21 +379,34 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         }
         $ratingInfo = $ratingsMap[$sid] ?? ["avg" => null, "count" => 0];
 
+        $txType = $listing["transaction_type"] ?? $listing["transactionType"] ?? $listing["transactiontype"] ?? "Selling";
+        $sellerNexconnId = $listing["seller_nexconn_id"] ?? $listing["sellerUserId"] ?? $listing["selleruserid"] ?? null;
+
         $listing["id"] = "market-" . $lid;
         $listing["listingId"] = $lid;
         $listing["sellerId"] = $sid;
         $listing["price"] = (float) $listing["price"];
         $listing["condition"] = (string) $listing["item_condition"];
-        $listing["transactionType"] = (string) ($listing["transactionType"] ?: "Selling");
+        $listing["transactionType"] = (string) ($txType ?: "Selling");
+        $listing["sellerUserId"] = $sellerNexconnId;
         $listing["images"] = $gallery;
         $listing["sellerRatingAvg"] = $ratingInfo["avg"];
         $listing["sellerRatingCount"] = $ratingInfo["count"];
         $listing["isOwnListing"] = $viewerId > 0 && $sid === $viewerId;
         $listing["canContactSeller"] = $viewerId > 0 &&
             !$listing["isOwnListing"] &&
-            is_string($listing["sellerUserId"]) &&
-            preg_match('/^[a-f0-9]{32}$/', $listing["sellerUserId"]) === 1;
-        unset($listing["listing_id"], $listing["seller_user_id"], $listing["item_condition"]);
+            is_string($sellerNexconnId) &&
+            preg_match('/^[a-f0-9]{32}$/', $sellerNexconnId) === 1;
+        $listing["transactionsEnabled"] = $transactionsEnabled;
+        unset(
+            $listing["listing_id"],
+            $listing["seller_user_id"],
+            $listing["item_condition"],
+            $listing["transaction_type"],
+            $listing["seller_nexconn_id"],
+            $listing["transactiontype"],
+            $listing["selleruserid"]
+        );
         $listing["isServerListing"] = true;
         $listings[] = $listing;
     }
@@ -347,6 +414,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     appdb_close($conn);
     productsJsonResponse(200, [
         "success" => true,
+        "transactionsEnabled" => $transactionsEnabled,
         "products" => $listings,
         "pagination" => [
             "page" => $page,
@@ -561,13 +629,6 @@ if (count($uploadedFiles) > 5) {
 $uploadedDiskPaths = [];
 $uploadedUrls = [];
 if ($hasImages) {
-    $uploadDirectory = __DIR__ . "/../uploads/products";
-    if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
-        appdb_close($conn);
-        error_log("Unable to create the marketplace product upload directory.");
-        productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
-    }
-
     $finfo = new finfo(FILEINFO_MIME_TYPE);
     foreach ($uploadedFiles as $file) {
         if (
@@ -576,10 +637,8 @@ if ($hasImages) {
             $file["size"] < 1 ||
             $file["size"] > 2 * 1024 * 1024
         ) {
-            foreach ($uploadedDiskPaths as $diskPath) {
-                if (is_file($diskPath)) {
-                    unlink($diskPath);
-                }
+            foreach ($uploadedUrls as $prevUrl) {
+                storageDeleteImage($prevUrl);
             }
             appdb_close($conn);
             productsJsonResponse(422, ["success" => false, "message" => "Each image must be smaller than 2MB."]);
@@ -587,29 +646,33 @@ if ($hasImages) {
 
         $mimeType = $finfo->file($file["tmp_name"]);
         if (!isset($imageExtensions[$mimeType])) {
-            foreach ($uploadedDiskPaths as $diskPath) {
-                if (is_file($diskPath)) {
-                    unlink($diskPath);
-                }
+            foreach ($uploadedUrls as $prevUrl) {
+                storageDeleteImage($prevUrl);
             }
             appdb_close($conn);
             productsJsonResponse(422, ["success" => false, "message" => "Use JPG, PNG, or WEBP images only."]);
         }
 
-        $imageFileName = bin2hex(random_bytes(16)) . "." . $imageExtensions[$mimeType];
-        $diskPath = $uploadDirectory . "/" . $imageFileName;
-        if (!move_uploaded_file($file["tmp_name"], $diskPath)) {
-            foreach ($uploadedDiskPaths as $prevPath) {
-                if (is_file($prevPath)) {
-                    unlink($prevPath);
-                }
+        $saved = storageUploadImage(
+            $file["tmp_name"],
+            $mimeType,
+            $imageExtensions[$mimeType],
+            "products",
+            bin2hex(random_bytes(16)),
+            1200
+        );
+        if ($saved === null) {
+            foreach ($uploadedUrls as $prevUrl) {
+                storageDeleteImage($prevUrl);
             }
             appdb_close($conn);
-            error_log("Unable to move an uploaded marketplace product image.");
+            error_log("Unable to save an uploaded marketplace product image.");
             productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
         }
-        $uploadedDiskPaths[] = $diskPath;
-        $uploadedUrls[] = "uploads/products/" . $imageFileName;
+        if ($saved["diskPath"] !== null) {
+            $uploadedDiskPaths[] = $saved["diskPath"];
+        }
+        $uploadedUrls[] = $saved["url"];
     }
 }
 

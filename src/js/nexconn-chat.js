@@ -4,7 +4,8 @@ import {
     ConnectionStatusHandler,
     DirectChannelIdentifier,
     MessageHandler,
-    NCEngine
+    NCEngine,
+    SendTextMessageParams
 } from "@nexconn/chat";
 import { NCChatUIApplication } from "@nexconn/chatui";
 
@@ -19,8 +20,24 @@ if (appElement && statusElement) {
     const blockedListEl = document.getElementById("blockedUsersList");
     const blockedModalStatusEl = document.getElementById("blockedUsersModalStatus");
     const safetyBannerEl = document.getElementById("nexconnSafetyBanner");
+    const activePeerBadgeEl = document.getElementById("chatActivePeerBadge");
+    const listingContextEl = document.getElementById("chatListingContext");
+    const listingContextBodyEl = document.getElementById("chatListingContextBody");
+    const listingSellerNameEl = document.getElementById("chatListingSellerName");
+    const listingThumbEl = document.getElementById("chatListingThumb");
+    const listingTitleEl = document.getElementById("chatListingTitle");
+    const listingTxTypeEl = document.getElementById("chatListingTxType");
+    const listingConditionEl = document.getElementById("chatListingCondition");
+    const listingPriceEl = document.getElementById("chatListingPrice");
+    const listingCollapseBtn = document.getElementById("chatListingCollapseBtn");
+    const listingDismissBtn = document.getElementById("chatListingDismissBtn");
+    const sendListingBtn = document.getElementById("chatSendListingBtn");
+    const viewListingLink = document.getElementById("chatViewListingLink");
     let chatApp = null;
     let activePeerNexconnId = "";
+    let activeListingContext = null;
+    let activeListingPeerId = "";
+    const profileCache = new Map();
     let blockedUsersList = [];
     const blockedNexconnIds = new Set();
     const blockedByNexconnIds = new Set();
@@ -489,7 +506,81 @@ if (appElement && statusElement) {
             },
             body: JSON.stringify({ user_ids: userIds })
         });
-        return payload.profiles;
+        const profiles = Array.isArray(payload.profiles) ? payload.profiles : [];
+        for (const profile of profiles) {
+            if (profile && profile.userId) {
+                profileCache.set(profile.userId, profile);
+            }
+        }
+        updateActivePeerBadge();
+        return profiles;
+    }
+
+    function formatListingPrice(listing) {
+        const price = Number(listing?.price || 0);
+        const txType = String(listing?.transactionType || "Selling");
+        if (price <= 0 && (txType === "Trading" || txType === "Borrowing")) {
+            return txType === "Trading" ? "Open for Trade" : "Free to Borrow";
+        }
+        return `₱${price.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+
+    function updateActivePeerBadge() {
+        if (!activePeerBadgeEl) {
+            return;
+        }
+        if (!activePeerNexconnId) {
+            activePeerBadgeEl.classList.add("d-none");
+            activePeerBadgeEl.textContent = "";
+            return;
+        }
+        const cached = profileCache.get(activePeerNexconnId);
+        const displayName = cached?.name || "";
+        if (!displayName) {
+            activePeerBadgeEl.classList.add("d-none");
+            return;
+        }
+        activePeerBadgeEl.textContent = `Chatting with: ${displayName}`;
+        activePeerBadgeEl.classList.remove("d-none");
+    }
+
+    function renderListingContext(listing, peerId) {
+        if (!listingContextEl || !listing) {
+            return;
+        }
+        activeListingContext = listing;
+        activeListingPeerId = peerId || "";
+
+        if (listingSellerNameEl) {
+            listingSellerNameEl.textContent = listing.sellerName || "Seller";
+        }
+        if (listingThumbEl) {
+            listingThumbEl.src = listing.image || "images/no-image.jpg";
+            listingThumbEl.alt = listing.name || "Inquired item";
+        }
+        if (listingTitleEl) {
+            listingTitleEl.textContent = listing.name || "Marketplace Listing";
+        }
+        if (listingTxTypeEl) {
+            listingTxTypeEl.textContent = listing.transactionType || "Selling";
+        }
+        if (listingConditionEl) {
+            const cond = String(listing.condition || "").trim();
+            listingConditionEl.textContent = cond;
+            listingConditionEl.classList.toggle("d-none", cond === "");
+        }
+        if (listingPriceEl) {
+            listingPriceEl.textContent = formatListingPrice(listing);
+        }
+        if (viewListingLink) {
+            const params = new URLSearchParams();
+            if (listing.name) {
+                params.set("search", listing.name);
+            }
+            viewListingLink.href = params.toString() ? `products.php?${params.toString()}` : "products.php";
+        }
+
+        listingContextEl.classList.remove("d-none");
     }
 
     async function startChat() {
@@ -558,6 +649,20 @@ if (appElement && statusElement) {
                 (total, channel) => total + Number(channel.unreadCount),
                 0
             );
+            try {
+                window.localStorage.setItem("pupmarket_unread_chats", String(unreadMessages));
+            } catch {
+                // Ignore storage errors.
+            }
+            const badgeText = unreadMessages > 99 ? "99+" : String(unreadMessages);
+            document.querySelectorAll("[data-nav-chat-badge]").forEach((badge) => {
+                badge.textContent = badgeText;
+                badge.classList.toggle("d-none", unreadMessages === 0);
+                badge.setAttribute(
+                    "aria-label",
+                    `${unreadMessages} unread chat message${unreadMessages === 1 ? "" : "s"}`
+                );
+            });
             const summary = document.getElementById("nexconnUnreadSummary");
             if (!summary) {
                 return;
@@ -622,6 +727,13 @@ if (appElement && statusElement) {
                 model?.channelId || model?.channelIdentifier?.channelId || ""
             );
             updateBlockUI();
+            updateActivePeerBadge();
+            if (activePeerNexconnId && !profileCache.has(activePeerNexconnId)) {
+                void getUserProfiles([activePeerNexconnId]).catch(() => {});
+            }
+            if (listingContextEl && activeListingPeerId) {
+                listingContextEl.classList.toggle("d-none", activePeerNexconnId !== activeListingPeerId);
+            }
             setStatus("Conversation opened. Messages appear here.", "connected");
         });
         chatApp.addEventListener("MESSAGE_WILL_SEND", ({ data }) => {
@@ -717,12 +829,83 @@ if (appElement && statusElement) {
                 );
             } else {
                 activePeerNexconnId = session.peer.userId;
+                if (session.peer.name) {
+                    profileCache.set(session.peer.userId, {
+                        userId: session.peer.userId,
+                        name: session.peer.name,
+                        avatarUrl: session.peer.avatarUrl || undefined
+                    });
+                }
+                if (session.listing) {
+                    renderListingContext(session.listing, session.peer.userId);
+                }
                 updateBlockUI();
+                updateActivePeerBadge();
                 setStatus("Conversation opened. You can message the seller here.", "connected");
             }
         } else {
             updateIdleStatus();
         }
+    }
+
+    if (listingCollapseBtn && listingContextBodyEl) {
+        listingCollapseBtn.addEventListener("click", () => {
+            const collapsed = listingContextBodyEl.classList.toggle("d-none");
+            listingCollapseBtn.innerHTML = collapsed
+                ? 'Expand <i class="bi bi-chevron-down"></i>'
+                : 'Collapse <i class="bi bi-chevron-up"></i>';
+        });
+    }
+
+    if (listingDismissBtn && listingContextEl) {
+        listingDismissBtn.addEventListener("click", () => {
+            listingContextEl.classList.add("d-none");
+            activeListingPeerId = "";
+        });
+    }
+
+    if (sendListingBtn) {
+        sendListingBtn.addEventListener("click", async () => {
+            if (!chatApp || !activeListingContext || !activeListingPeerId) {
+                return;
+            }
+            if (blockedNexconnIds.has(activeListingPeerId) || blockedByNexconnIds.has(activeListingPeerId)) {
+                showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
+                return;
+            }
+            sendListingBtn.disabled = true;
+            const originalHtml = sendListingBtn.innerHTML;
+            const priceText = formatListingPrice(activeListingContext);
+            const parts = [
+                activeListingContext.name,
+                `(${priceText}`,
+                activeListingContext.transactionType ? `· ${activeListingContext.transactionType}` : "",
+                activeListingContext.condition ? `· ${activeListingContext.condition}` : ""
+            ].filter(Boolean).join(" ") + ")";
+            const inquiryText = `Hi! I'm inquiring about: ${parts}. Is this still available?`;
+
+            try {
+                const res = await chatApp.sendMessage(
+                    new DirectChannelIdentifier(activeListingPeerId),
+                    new SendTextMessageParams({ text: inquiryText })
+                );
+                if (res && !res.isOk) {
+                    throw new Error(`Could not send item details (code ${res.code}).`);
+                }
+                sendListingBtn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Sent to Chat';
+                window.setTimeout(() => {
+                    sendListingBtn.innerHTML = originalHtml;
+                    sendListingBtn.disabled = false;
+                }, 2500);
+            } catch (error) {
+                showSafetyBanner(
+                    error instanceof Error ? error.message : "Unable to send item inquiry.",
+                    "danger"
+                );
+                sendListingBtn.innerHTML = originalHtml;
+                sendListingBtn.disabled = false;
+            }
+        });
     }
 
     if (blockToggleBtn) {

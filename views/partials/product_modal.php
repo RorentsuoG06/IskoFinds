@@ -162,6 +162,20 @@
             </div>
 
             <div class="modal-footer product-modal__footer">
+                <div class="w-100 d-flex flex-wrap align-items-center gap-2">
+                    <button type="button"
+                            class="btn btn-warning fw-bold"
+                            id="requestTransactionBtn"
+                            data-authenticated="<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>"
+                            data-csrf-token="<?= isset($_SESSION['user_id']) ? htmlspecialchars(csrfToken()) : '' ?>">
+                        <i class="bi bi-receipt"></i>
+                        Request Transaction
+                    </button>
+                    <p id="transactionRequestStatus"
+                       class="small text-muted mb-0"
+                       role="status"
+                       aria-live="polite"></p>
+                </div>
                 <button type="button"
                         class="btn btn-pup product-modal__primary-action"
                         id="contactSellerBtn"

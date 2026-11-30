@@ -98,6 +98,7 @@ if (!$nameFound || trim($displayName) === "") {
 }
 
 $peer = null;
+$listingContext = null;
 $listingId = null;
 if (array_key_exists("listing_id", $request)) {
     $listingId = filter_var($request["listing_id"], FILTER_VALIDATE_INT);
@@ -110,7 +111,9 @@ if (array_key_exists("listing_id", $request)) {
 if ($listingId !== null) {
     $peerStmt = appdb_prepare(
         $conn,
-        "SELECT l.seller_user_id, u.full_name
+        "SELECT l.seller_user_id, l.name, l.price, l.transaction_type,
+                l.category, l.item_condition, l.image_path,
+                u.full_name, u.username, u.avatar_path
          FROM marketplace_listings l
          INNER JOIN users u ON u.user_id = l.seller_user_id
          WHERE l.listing_id = ?
@@ -131,8 +134,28 @@ if ($listingId !== null) {
     }
 
     $peerUserId = 0;
+    $listingName = "";
+    $listingPrice = 0.0;
+    $listingTxType = "Selling";
+    $listingCategory = "";
+    $listingCondition = "";
+    $listingImage = "";
     $peerName = "";
-    appdb_stmt_bind_result($peerStmt, $peerUserId, $peerName);
+    $peerUsername = "";
+    $peerAvatar = null;
+    appdb_stmt_bind_result(
+        $peerStmt,
+        $peerUserId,
+        $listingName,
+        $listingPrice,
+        $listingTxType,
+        $listingCategory,
+        $listingCondition,
+        $listingImage,
+        $peerName,
+        $peerUsername,
+        $peerAvatar
+    );
     $peerFound = appdb_stmt_fetch($peerStmt);
     appdb_stmt_close($peerStmt);
     if (!$peerFound) {
@@ -160,7 +183,20 @@ if ($listingId !== null) {
     }
     $peer = [
         "userId" => $peerNexconnId,
-        "name" => nexconnDisplayName($peerName)
+        "name" => nexconnDisplayName($peerName),
+        "username" => (string) $peerUsername,
+        "avatarUrl" => is_string($peerAvatar) && trim($peerAvatar) !== "" ? ltrim(trim($peerAvatar), "/") : null
+    ];
+    $listingContext = [
+        "listingId" => (int) $listingId,
+        "name" => (string) $listingName,
+        "price" => (float) $listingPrice,
+        "transactionType" => (string) ($listingTxType ?: "Selling"),
+        "category" => (string) $listingCategory,
+        "condition" => (string) $listingCondition,
+        "image" => trim((string) $listingImage) !== "" ? ltrim(trim((string) $listingImage), "/") : "images/no-image.jpg",
+        "sellerName" => nexconnDisplayName($peerName),
+        "sellerUsername" => (string) $peerUsername
     ];
 }
 
@@ -240,5 +276,8 @@ $result = [
 ];
 if ($peer !== null) {
     $result["peer"] = $peer;
+}
+if ($listingContext !== null) {
+    $result["listing"] = $listingContext;
 }
 nexconnJsonResponse(200, $result);

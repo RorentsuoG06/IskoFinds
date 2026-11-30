@@ -6,58 +6,105 @@ responsive visual design and modular product JavaScript features.
 
 REQUIREMENTS
 ------------
-1. XAMPP
-2. Apache
-3. MySQL
-4. phpMyAdmin
-5. PHP
+1. XAMPP (Apache + MySQL + PHP with pdo_mysql / pdo_pgsql)
+2. phpMyAdmin (for local MySQL) or Supabase (for PostgreSQL)
+3. Node.js + npm (only if rebuilding the Nexconn chat JS bundle)
 
 PROJECT STRUCTURE
 -----------------
-PUPMarket_PHP/
+PUPMarket/
 │
-├── index.php
-├── products.php
-├── about.php
-├── contact.php
-├── login.php
-├── register.php
-├── logout.php
+├── .env.example
+├── .htaccess
 ├── database.sql
+├── package.json
+├── README.md
 ├── README_SETUP.txt
 │
 ├── config/
-│   └── database.php
+│   ├── app.php
+│   ├── database.php
+│   ├── database_adapter.php
+│   ├── env.php
+│   ├── environment.php
+│   ├── microsoft_oauth.php
+│   └── resend.php
 │
-├── includes/
-│   ├── header.php
-│   ├── navbar.php
-│   └── footer.php
+├── database/
+│   ├── mysql_setup.sql
+│   ├── schema.sql
+│   ├── supabase_setup.sql
+│   └── migrations/
 │
-├── actions/
-│   ├── process_contact.php
-│   ├── process_login.php
-│   └── process_register.php
+├── public/
+│   ├── .htaccess
+│   ├── index.php
+│   ├── actions/
+│   │   ├── change_password.php
+│   │   ├── microsoft_callback.php
+│   │   ├── microsoft_login.php
+│   │   ├── process_contact.php
+│   │   ├── process_forgot_password.php
+│   │   ├── process_login.php
+│   │   ├── process_register.php
+│   │   └── update_profile.php
+│   ├── api/
+│   │   ├── chat_safety.php
+│   │   ├── comments.php
+│   │   ├── nexconn_profiles.php
+│   │   ├── nexconn_token.php
+│   │   ├── products.php
+│   │   ├── ratings.php
+│   │   ├── reports.php
+│   │   ├── send_otp.php
+│   │   └── send_reset_otp.php
+│   ├── assets/
+│   │   ├── css/custom.css
+│   │   └── js/
+│   │       ├── main.js
+│   │       ├── nexconn-chat.bundle.js
+│   │       └── reports.js
+│   ├── images/
+│   └── uploads/
+│       ├── avatars/
+│       └── products/
 │
-├── css/
-│   └── style.css
+├── src/
+│   ├── Controllers/
+│   ├── Core/
+│   │   ├── Controller.php
+│   │   ├── Database.php
+│   │   ├── Model.php
+│   │   ├── Router.php
+│   │   └── Session.php
+│   ├── Middleware/auth.php
+│   ├── Models/
+│   ├── Services/
+│   │   ├── ChatSafetyService.php
+│   │   ├── MarketplaceSchema.php
+│   │   ├── NexconnService.php
+│   │   └── ResendService.php
+│   └── js/nexconn-chat.js
 │
-├── js/
-│   └── script.js
-│
-└── images/
-    └── your existing PUPMarket images
+└── views/
+    ├── auth/
+    ├── errors/
+    ├── layouts/
+    │   ├── header.php
+    │   └── footer.php
+    ├── pages/
+    └── partials/
 
 
 STEP 1 - PUT THE PROJECT IN XAMPP
 ---------------------------------
-Copy the PUPMarket_PHP folder to:
+Place the PUPMarket folder in:
 
 C:\xampp\htdocs\
 
 Your final location should be:
 
-C:\xampp\htdocs\PUPMarket_PHP\
+C:\xampp\htdocs\PUPMarket\
 
 
 STEP 2 - START XAMPP
@@ -127,9 +174,14 @@ Then run this migration to add threaded replies to listing comments:
 
 database/migrations/2026_11_28_comment_replies.sql
 
+Then run this migration to enable chat user blocking and keyword/profanity
+auto-flagging on an existing MySQL database:
+
+database/migrations/2026_11_30_chat_safety_features.sql
+
 Fresh databases created with database.sql or database/mysql_setup.sql already
-include these tables and columns. The API also checks for the feature schema
-when it runs.
+include the core tables, and the API also ensures the feature and chat-safety
+schemas exist on MySQL when it runs.
 
 Create a Nexconn app in the Nexconn Console, then add its App Key, App Secret,
 and data-center region to the project-root .env file:
@@ -144,12 +196,13 @@ If you change the data center, use the matching client region supported by the
 Nexconn SDK.
 
 Install the JavaScript packages and build the browser chat bundle from the
-project root:
+project root (if you modify src/js/nexconn-chat.js):
 
 npm install
-npm run build:chat
+npx esbuild src/js/nexconn-chat.js --bundle --format=esm --platform=browser --target=es2015 --minify --external:path --outfile=public/assets/js/nexconn-chat.bundle.js
 
-Make sure Apache can write product images under public/uploads/products.
+Make sure Apache can write product images and avatars under public/uploads/products
+and public/uploads/avatars.
 
 
 STEP 4 - CONFIGURE THE DATABASE CONNECTION
@@ -163,11 +216,11 @@ The app uses PDO prepared statements for either database driver.
 
 STEP 5 - KEEP YOUR IMAGES
 -------------------------
-Copy your existing images folder into:
+Product and UI images live in:
 
-PUPMarket_PHP/images/
+public/images/
 
-The current JavaScript expects these files:
+The current frontend expects these files:
 
 datastructuresinjava.jpg
 mdm.jpg
@@ -179,6 +232,7 @@ mouse.jpg
 bndpaper.jpg
 mica.jpg
 cookie.jpg
+login-welcome.png
 no-image.jpg
 
 
@@ -190,21 +244,23 @@ The application can use PostgreSQL through PDO. Before switching from MySQL:
 2. For a new project with no data to import, run database/supabase_setup.sql
    in the Supabase SQL Editor. If you already ran an earlier PUPMarket
    Supabase schema, back up the project and run
-   database/migrations/2026_11_30_upgrade_supabase_schema.sql instead. If your
-   MySQL migration tool creates PostgreSQL tables, do not run either script
-   first; compare the imported schema with database/supabase_setup.sql and
-   adjust any differences.
+   database/migrations/2026_11_30_upgrade_supabase_schema.sql instead. To enable
+   chat user blocking and keyword/profanity auto-flagging on Supabase, also run
+   database/migrations/2026_11_30_chat_safety_supabase.sql in the Supabase SQL
+   Editor. If your MySQL migration tool creates PostgreSQL tables, do not run
+   the initial setup script first; compare the imported schema with
+   database/supabase_setup.sql and adjust any differences.
 3. Ensure the PHP runtime has pdo_pgsql enabled. XAMPP's php.ini is normally
    C:\xampp\php\php.ini; restart Apache after changing extensions.
 4. Set these values in the project-root .env, including your database
    password. Never commit .env or expose the password in browser code:
 
    DB_CONNECTION=pgsql
-   SUPABASE_DB_HOST=db.yptpvypllllhuhgqjekh.supabase.co
+   SUPABASE_DB_HOST=aws-1-ap-southeast-1.pooler.supabase.com
    SUPABASE_DB_PORT=5432
    SUPABASE_DB_NAME=postgres
-   SUPABASE_DB_USER=postgres
-   SUPABASE_DB_PASS=your_database_password
+   SUPABASE_DB_USER=postgres.your_project_ref
+   SUPABASE_DB_PASSWORD=your_database_password
    SUPABASE_DB_SSLMODE=require
 
 The PostgreSQL schema is not automatically migrated from MySQL. Keep the
@@ -214,27 +270,40 @@ To promote a trusted moderator in PostgreSQL, run:
    UPDATE users SET is_admin = TRUE WHERE username = 'your_admin_username';
 
 
-STEP 6 - KEEP THE PROJECT CSS AND JAVASCRIPT
---------------------------------------------
-Keep the project's css/style.css file in:
+VERCEL DEPLOYMENT
+-----------------
+1. In the Supabase SQL Editor, run:
+   - database/supabase_setup.sql (or 2026_11_30_upgrade_supabase_schema.sql)
+   - database/migrations/2026_11_30_chat_safety_supabase.sql
+   - database/migrations/2026_11_30_marketplace_transactions.sql
+   - database/migrations/2026_11_30_vercel_php_sessions.sql
+2. In Supabase Storage, create a public bucket named `pupmarket-uploads`.
+3. In Vercel Project Settings -> Environment Variables, add:
+   - DB_CONNECTION=pgsql
+   - SUPABASE_DB_HOST, SUPABASE_DB_PORT, SUPABASE_DB_NAME, SUPABASE_DB_USER, SUPABASE_DB_PASSWORD, SUPABASE_DB_SSLMODE=require
+   - SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET=pupmarket-uploads
+   - NEXCONN_APP_KEY, NEXCONN_APP_SECRET, NEXCONN_REGION
+   - RESEND_API_KEY, RESEND_FROM_EMAIL
+4. Push to GitHub and import the repository in Vercel. `vercel.json` and `api/index.php` handle routing, `DatabaseSessionHandler` stores PHP sessions in `php_sessions`, and `StorageService` uploads compressed WebP images to Supabase Storage.
 
-PUPMarket_PHP/css/style.css
 
-The PHP files continue to use:
+STEP 6 - FRONTEND CSS AND JAVASCRIPT
+------------------------------------
+Styles and scripts are served from:
 
-css/style.css
-
-The browser behavior is consolidated in js/script.js. It initializes only the
-features present on the current page.
+public/assets/css/custom.css
+public/assets/js/main.js
+public/assets/js/reports.js
+public/assets/js/nexconn-chat.bundle.js
 
 
 STEP 7 - OPEN THE WEBSITE
 -------------------------
-Do NOT open index.php by double-clicking it.
+Do NOT open PHP files directly from disk.
 
 Use Apache through a browser:
 
-http://localhost/PUPMarket_PHP/
+http://localhost/PUPMarket/
 
 
 TESTING
@@ -244,67 +313,43 @@ A. REGISTER
 
 Open:
 
-http://localhost/PUPMarket_PHP/register.php
+http://localhost/PUPMarket/register.php
 
 Create a test account.
 
-Then check phpMyAdmin:
+Then check your database (`users` table).
 
-db_pupmarket -> users
-
-The account should appear there.
-
-The password is stored as a password hash.
+The account should appear there with a hashed password.
 
 Registration requires an @iskolarngbayan.pup.edu.ph email and a password of
-at least 6 characters. The OTP block is a UI preview only; it does not send
-email or verify the entered code, so it must not be treated as student
-verification.
+at least 6 characters.
 
 
 B. LOGIN
 
 Open:
 
-http://localhost/PUPMarket_PHP/login.php
+http://localhost/PUPMarket/login.php
 
 Use your registered @iskolarngbayan.pup.edu.ph email and password.
 
-After successful login, you will be redirected to:
-
-index.php
-
-The yellow navbar button changes from:
-
-Login
-
-to:
-
-Sign Out
+After successful login, you will be redirected to the home page.
 
 
 C. LOGOUT
 
 Click Sign Out.
 
-The PHP session is destroyed and you are returned to:
-
-login.php
+The PHP session is destroyed and you are returned to login.php.
 
 
 D. CONTACT FORM
 
 Open:
 
-http://localhost/PUPMarket_PHP/contact.php
+http://localhost/PUPMarket/contact.php
 
-Submit an inquiry.
-
-Then check:
-
-db_pupmarket -> inquiries
-
-The submitted inquiry should appear in the table.
+Submit an inquiry, then check the `inquiries` table.
 
 
 IMPORTANT NOTE ABOUT PRODUCTS AND CHAT
@@ -325,25 +370,28 @@ actions use the site's CSRF protection. Signed-in users can also report a
 listing or seller; moderators can review, dismiss, or action reports from the
 Moderation page.
 
+CHAT SAFETY (BLOCKING & AUTO-FLAGGING)
+--------------------------------------
+The Chats page includes user blocking and automatic keyword/profanity
+flagging:
+- Users can block or unblock conversation partners from the chat toolbar or
+  manage their blocked list in the Blocked Users modal. Blocked users cannot
+  initiate new listing chats or send messages in blocked conversations.
+- Outgoing and incoming chat messages are automatically checked against
+  configured profanity and scam/off-platform keyword rules. Flagged messages are
+  logged to chat_flagged_messages and can be reviewed, actioned, or dismissed by
+  admins under Auto-Flagged Chat Messages on the Moderation page.
 
-WHY PHP INCLUDES ARE USED
+
+WHY LAYOUT VIEWS ARE USED
 -------------------------
-The repeated website parts are modularized:
+Repeated page chrome is modularized in:
 
-includes/header.php
-includes/navbar.php
-includes/footer.php
+views/layouts/header.php
+views/layouts/footer.php
 
-Each page uses:
-
-require "includes/header.php";
-require "includes/navbar.php";
-
-and:
-
-require "includes/footer.php";
-
-This avoids repeating the navbar and footer in every PHP page.
+Controllers render pages via `App\Core\Controller::view()` (`src/Core/Controller.php`),
+which wraps page templates in `views/pages/` with the shared header and footer.
 
 
 PHP DATABASE FEATURES USED
@@ -360,22 +408,24 @@ PHP DATABASE FEATURES USED
 - Basic server-side validation
 
 
-PHP FORM FLOW
--------------
-The forms use the same basic structure demonstrated in class:
+PHP REQUEST FLOW
+----------------
+Routes are dispatched by `public/index.php` and `src/Core/Router.php` to
+controllers in `src/Controllers/`, while form/API endpoints live under
+`public/actions/` and `public/api/`:
 
 <form method="POST" action="actions/process_contact.php">
         ↓
 $_POST values
         ↓
-PDO connection
+PDO connection (App\Core\Database / config/database.php)
         ↓
-SQL query
+Prepared SQL query
         ↓
-configured database
+Configured database (MySQL or Supabase PostgreSQL)
 
-Contact form -> process_contact.php -> INSERT into inquiries
-Register form -> process_register.php -> INSERT into users
-Login form -> process_login.php -> SELECT from users -> $_SESSION
+Contact form  -> public/actions/process_contact.php  -> INSERT into inquiries
+Register form -> public/actions/process_register.php -> INSERT into users
+Login form    -> public/actions/process_login.php    -> SELECT from users -> $_SESSION
 
 Prepared statements are used so form values are handled safely.

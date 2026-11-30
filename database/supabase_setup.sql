@@ -76,6 +76,36 @@ CREATE INDEX IF NOT EXISTS idx_marketplace_listings_seller
 CREATE INDEX IF NOT EXISTS idx_marketplace_listings_tx_type
     ON marketplace_listings (transaction_type);
 
+CREATE TABLE IF NOT EXISTS marketplace_transactions (
+    transaction_id BIGSERIAL PRIMARY KEY,
+    listing_id INTEGER REFERENCES marketplace_listings(listing_id) ON DELETE SET NULL,
+    listing_name_snapshot VARCHAR(120) NOT NULL,
+    listing_image_snapshot VARCHAR(255) NOT NULL,
+    transaction_type VARCHAR(20) NOT NULL
+        CHECK (transaction_type IN ('Selling', 'Trading', 'Renting', 'Borrowing')),
+    price_snapshot NUMERIC(10, 2) NOT NULL,
+    buyer_user_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
+    buyer_name_snapshot VARCHAR(100) NOT NULL,
+    buyer_username_snapshot VARCHAR(50) NOT NULL,
+    seller_user_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
+    seller_name_snapshot VARCHAR(100) NOT NULL,
+    seller_username_snapshot VARCHAR(50) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'declined', 'cancelled', 'completed')),
+    buyer_confirmed_at TIMESTAMP,
+    seller_confirmed_at TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    accepted_at TIMESTAMP,
+    completed_at TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_marketplace_transactions_buyer_created
+    ON marketplace_transactions (buyer_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_marketplace_transactions_seller_created
+    ON marketplace_transactions (seller_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_marketplace_transactions_listing_status
+    ON marketplace_transactions (listing_id, status);
+
 CREATE TABLE IF NOT EXISTS marketplace_listing_images (
     image_id SERIAL PRIMARY KEY,
     listing_id INTEGER NOT NULL REFERENCES marketplace_listings(listing_id) ON DELETE CASCADE,

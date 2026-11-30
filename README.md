@@ -127,9 +127,17 @@ Then run this migration to add threaded replies to listing comments:
 
 database/migrations/2026_11_28_comment_replies.sql
 
-Fresh databases created with database.sql or database/mysql_setup.sql already
-include these tables and columns. The API also checks for the feature schema
-when it runs.
+Then run the transaction history and digital receipt migration matching your
+database:
+
+- Supabase/PostgreSQL: database/migrations/2026_11_30_marketplace_transactions.sql
+- MySQL/MariaDB: database/migrations/2026_11_30_marketplace_transactions_mysql.sql
+
+The transactions feature records offline agreements only; it does not process
+payments. Buyers request a transaction, sellers accept or decline, and both
+participants confirm completion before a printable receipt is available.
+Fresh databases created with database.sql, database/mysql_setup.sql, or
+database/supabase_setup.sql already include the transaction table.
 
 Create a Nexconn app in the Nexconn Console, then add its App Key, App Secret,
 and data-center region to the project-root .env file:

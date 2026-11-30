@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
+require_once __DIR__ . "/../../src/Services/NexconnService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 header("Cache-Control: no-store, private");
@@ -46,7 +47,7 @@ if (
 $userIds = array_values(array_unique($userIds));
 $stmt = appdb_prepare(
     $conn,
-    "SELECT full_name FROM users WHERE nexconn_user_id = ? LIMIT 1"
+    "SELECT full_name, username, avatar_path FROM users WHERE nexconn_user_id = ? LIMIT 1"
 );
 if (!$stmt) {
     error_log("Unable to prepare Nexconn profile lookup.");
@@ -56,10 +57,15 @@ if (!$stmt) {
 
 $requestedUserId = "";
 $fullName = "";
+$username = "";
+$avatarPath = null;
 appdb_stmt_bind_param($stmt, "s", $requestedUserId);
-appdb_stmt_bind_result($stmt, $fullName);
+appdb_stmt_bind_result($stmt, $fullName, $username, $avatarPath);
 $profiles = [];
 foreach ($userIds as $requestedUserId) {
+    $fullName = "";
+    $username = "";
+    $avatarPath = null;
     if (!appdb_stmt_execute($stmt)) {
         error_log("Unable to look up Nexconn chat profile: " . appdb_stmt_error($stmt));
         appdb_stmt_close($stmt);
@@ -73,10 +79,17 @@ foreach ($userIds as $requestedUserId) {
         nexconnProfilesJsonResponse(500, ["success" => false, "message" => "Unable to load chat profiles."]);
     }
     if (appdb_stmt_fetch($stmt)) {
-        $profiles[] = [
+        $displayName = trim((string) $fullName) !== ""
+            ? nexconnDisplayName((string) $fullName)
+            : nexconnDisplayName((string) $username);
+        $profile = [
             "userId" => $requestedUserId,
-            "name" => nexconnDisplayName($fullName)
+            "name" => $displayName
         ];
+        if (is_string($avatarPath) && trim($avatarPath) !== "") {
+            $profile["avatarUrl"] = ltrim(trim($avatarPath), "/");
+        }
+        $profiles[] = $profile;
     }
     appdb_stmt_free_result($stmt);
 }
