@@ -9,6 +9,12 @@ declare(strict_types=1);
 
 $rootDir = dirname(__DIR__);
 $publicDir = $rootDir . "/public";
+
+require_once $rootDir . "/config/env.php";
+require_once $rootDir . "/src/Core/Database.php";
+require_once $rootDir . "/src/Core/DatabaseSessionHandler.php";
+\App\Core\DatabaseSessionHandler::registerIfNeeded();
+
 $requestPath = (string) parse_url($_SERVER["REQUEST_URI"] ?? "/", PHP_URL_PATH);
 $requestPath = "/" . ltrim($requestPath, "/");
 
