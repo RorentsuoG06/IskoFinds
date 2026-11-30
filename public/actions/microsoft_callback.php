@@ -3,9 +3,7 @@ require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../config/microsoft_oauth.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+ensureSessionStarted();
 
 if (!isMicrosoftOAuthConfigured()) {
     header("Location: ../login.php?status=oauth_unconfigured");

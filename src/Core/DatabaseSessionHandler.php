@@ -31,13 +31,24 @@ class DatabaseSessionHandler implements SessionHandlerInterface
             return;
         }
 
-        $isVercel = (string) (getenv("VERCEL") ?: ($_ENV["VERCEL"] ?? "")) === "1";
-        $sessionDriver = strtolower((string) (getenv("SESSION_DRIVER") ?: ($_ENV["SESSION_DRIVER"] ?? "")));
+        $vercelFlag = (string) (getenv("VERCEL") ?: ($_ENV["VERCEL"] ?? $_SERVER["VERCEL"] ?? ""));
+        $vercelEnv = (string) (getenv("VERCEL_ENV") ?: ($_ENV["VERCEL_ENV"] ?? $_SERVER["VERCEL_ENV"] ?? ""));
+        $isVercel = $vercelFlag === "1" || $vercelEnv !== "";
+        $sessionDriver = strtolower((string) (getenv("SESSION_DRIVER") ?: ($_ENV["SESSION_DRIVER"] ?? $_SERVER["SESSION_DRIVER"] ?? "")));
         if (!$isVercel && $sessionDriver !== "database") {
             return;
         }
 
         try {
+            $isHttps = (!empty($_SERVER["HTTPS"]) && $_SERVER["HTTPS"] !== "off")
+                || (($_SERVER["HTTP_X_FORWARDED_PROTO"] ?? "") === "https");
+            session_set_cookie_params([
+                "lifetime" => 86400,
+                "path" => "/",
+                "secure" => $isHttps,
+                "httponly" => true,
+                "samesite" => "Lax",
+            ]);
             $db = Database::getInstance();
             $handler = new self($db->getConnection(), $db->getDriver());
             session_set_save_handler($handler, true);
