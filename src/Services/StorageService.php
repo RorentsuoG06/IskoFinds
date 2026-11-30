@@ -7,10 +7,36 @@ declare(strict_types=1);
  * public/uploads/ for XAMPP development.
  */
 
+function storageSetLastError(string $message): void
+{
+    $GLOBALS["_storage_last_error"] = $message;
+}
+
+function storageLastError(): string
+{
+    return (string) ($GLOBALS["_storage_last_error"] ?? "");
+}
+
+function storageSupabaseHeaders(string $key, ?string $contentType = null): array
+{
+    $headers = [
+        "apikey: " . $key,
+    ];
+    // Legacy Supabase service_role JWTs use Bearer; new sb_secret_ keys must NOT be sent as Bearer JWTs.
+    if (!str_starts_with($key, "sb_secret_")) {
+        $headers[] = "Authorization: Bearer " . $key;
+    }
+    if ($contentType !== null) {
+        $headers[] = "Content-Type: " . $contentType;
+        $headers[] = "x-upsert: true";
+    }
+    return $headers;
+}
+
 function storageSupabaseConfig(): ?array
 {
     $url = rtrim(trim((string) env("SUPABASE_URL", "")), "/");
-    $key = trim((string) env("SUPABASE_SERVICE_ROLE_KEY", ""));
+    $key = trim((string) env("SUPABASE_SERVICE_ROLE_KEY", env("SUPABASE_SECRET_KEY", "")));
     $bucket = trim((string) env("SUPABASE_STORAGE_BUCKET", "pupmarket-uploads"));
     if ($url === "" || $key === "" || $bucket === "") {
         return null;
@@ -95,9 +121,11 @@ function storageUploadImage(
     string $baseName,
     int $maxWidth = 1200
 ): ?array {
+    storageSetLastError("");
     $folder = trim($folder, "/");
     $prepared = storagePrepareImagePayload($tmpPath, $mimeType, $extension, $maxWidth);
     if (!is_string($prepared["bytes"]) || $prepared["bytes"] === "") {
+        storageSetLastError("Could not read uploaded image.");
         return null;
     }
 
@@ -110,6 +138,7 @@ function storageUploadImage(
 
         $curl = curl_init($endpoint);
         if ($curl === false) {
+            storageSetLastError("Could not initialize storage upload.");
             error_log("Unable to initialize Supabase Storage upload request.");
             return null;
         }
@@ -117,12 +146,7 @@ function storageUploadImage(
         curl_setopt_array($curl, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $prepared["bytes"],
-            CURLOPT_HTTPHEADER => [
-                "Authorization: Bearer " . $supabase["key"],
-                "apikey: " . $supabase["key"],
-                "Content-Type: " . $prepared["mime"],
-                "x-upsert: true",
-            ],
+            CURLOPT_HTTPHEADER => storageSupabaseHeaders($supabase["key"], $prepared["mime"]),
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 15,
@@ -134,6 +158,10 @@ function storageUploadImage(
         curl_close($curl);
 
         if ($body === false || $status < 200 || $status >= 300) {
+            $decoded = is_string($body) ? json_decode($body, true) : null;
+            $apiMsg = is_array($decoded) ? (string) ($decoded["message"] ?? $decoded["error"] ?? "") : "";
+            $detail = $apiMsg !== "" ? $apiMsg : ($curlErr !== "" ? $curlErr : "HTTP {$status}");
+            storageSetLastError("Supabase Storage error ({$status}): {$detail}");
             error_log("Supabase Storage upload failed (HTTP {$status}): " . ($curlErr ?: (string) $body));
             return null;
         }
@@ -148,12 +176,14 @@ function storageUploadImage(
     // Local filesystem fallback for XAMPP / persistent disk hosting
     $uploadDir = dirname(__DIR__, 2) . "/public/uploads/" . $folder;
     if (!is_dir($uploadDir) && !@mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
+        storageSetLastError("Storage not configured (set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_STORAGE_BUCKET).");
         error_log("Unable to create local upload directory: " . $uploadDir);
         return null;
     }
 
     $diskPath = $uploadDir . "/" . $fileName;
     if (@file_put_contents($diskPath, $prepared["bytes"]) === false) {
+        storageSetLastError("Storage not configured (read-only filesystem; set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY).");
         error_log("Unable to write uploaded image to local disk: " . $diskPath);
         return null;
     }
@@ -187,10 +217,7 @@ function storageDeleteImage(string $imageUrlOrPath): void
             if ($curl !== false) {
                 curl_setopt_array($curl, [
                     CURLOPT_CUSTOMREQUEST => "DELETE",
-                    CURLOPT_HTTPHEADER => [
-                        "Authorization: Bearer " . $supabase["key"],
-                        "apikey: " . $supabase["key"],
-                    ],
+                    CURLOPT_HTTPHEADER => storageSupabaseHeaders($supabase["key"]),
                     CURLOPT_RETURNTRANSFER => true,
                     CURLOPT_CONNECTTIMEOUT => 4,
                     CURLOPT_TIMEOUT => 8,

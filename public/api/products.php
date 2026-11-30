@@ -666,8 +666,14 @@ if ($hasImages) {
                 storageDeleteImage($prevUrl);
             }
             appdb_close($conn);
-            error_log("Unable to save an uploaded marketplace product image.");
-            productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
+            $storageErr = storageLastError();
+            error_log("Unable to save an uploaded marketplace product image: " . $storageErr);
+            productsJsonResponse(500, [
+                "success" => false,
+                "message" => $storageErr !== ""
+                    ? "Unable to save the product images. " . $storageErr
+                    : "Unable to save the product images."
+            ]);
         }
         if ($saved["diskPath"] !== null) {
             $uploadedDiskPaths[] = $saved["diskPath"];
