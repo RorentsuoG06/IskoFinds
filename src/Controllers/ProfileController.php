@@ -46,13 +46,19 @@ class ProfileController extends Controller
         $createdAt = (string) ($user["created_at"] ?? "");
         $memberSince = $createdAt !== "" ? date("F j, Y", strtotime($createdAt)) : "";
 
+        $course = trim((string) ($user["course"] ?? ""));
+        $yearLevel = trim((string) ($user["year_level"] ?? ""));
+        $courseYearDisplay = implode(" · ", array_filter([$course, $yearLevel], static fn(string $v): bool => $v !== ""));
+
         $this->view("pages/profile", [
             "pageTitle" => "My Profile | IskoFinds",
             "currentPage" => "profile",
             "fullName" => (string) ($user["full_name"] ?? ""),
             "email" => (string) ($user["email"] ?? ""),
             "username" => (string) ($user["username"] ?? ""),
-            "courseYear" => (string) ($user["course_year"] ?? ""),
+            "course" => $course,
+            "yearLevel" => $yearLevel,
+            "courseYear" => $courseYearDisplay,
             "contactInfo" => (string) ($user["contact_info"] ?? ""),
             "bio" => (string) ($user["bio"] ?? ""),
             "avatarPath" => (string) ($user["avatar_path"] ?? ""),

@@ -23,7 +23,15 @@
                             <img id="productImage"
                                  src=""
                                  class="img-fluid product-modal-image mb-0"
-                                 alt="Product image">
+                                 alt="Product image"
+                                 title="Click to zoom">
+                            <button type="button"
+                                    id="productImageZoomBtn"
+                                    class="product-zoom-trigger"
+                                    aria-label="Zoom product image">
+                                <i class="bi bi-zoom-in"></i>
+                                <span>Zoom</span>
+                            </button>
                         </div>
                         <div id="productImageThumbnails" class="product-gallery-thumbs d-none mt-3"></div>
                     </div>
@@ -75,6 +83,10 @@
                     </div>
 
                     <?php if (isset($_SESSION["user_id"])): ?>
+                        <p id="sellerRatingGateNote" class="small text-muted mb-2 d-none">
+                            <i class="bi bi-lock me-1" aria-hidden="true"></i>
+                            You can rate this seller once you have an accepted agreement or completed transaction with them.
+                        </p>
                         <form id="sellerRatingForm"
                               class="seller-rating-form p-3 rounded-3 border mb-3 d-none"
                               data-csrf-token="<?= htmlspecialchars(csrfToken()) ?>">
@@ -194,4 +206,41 @@
             </div>
         </div>
     </div>
+</div>
+
+<!-- ================= IMAGE ZOOM LIGHTBOX ================= -->
+<div id="imageZoomLightbox"
+     class="image-zoom-lightbox d-none"
+     role="dialog"
+     aria-modal="true"
+     aria-label="Zoomed listing image">
+    <div class="image-zoom-lightbox__toolbar">
+        <span id="imageZoomCounter" class="image-zoom-lightbox__counter">1 / 1</span>
+        <div class="image-zoom-lightbox__controls">
+            <button type="button" id="imageZoomOutBtn" class="image-zoom-btn" aria-label="Zoom out" title="Zoom out">
+                <i class="bi bi-zoom-out"></i>
+            </button>
+            <button type="button" id="imageZoomResetBtn" class="image-zoom-btn image-zoom-btn--text" aria-label="Reset zoom" title="Reset zoom">
+                100%
+            </button>
+            <button type="button" id="imageZoomInBtn" class="image-zoom-btn" aria-label="Zoom in" title="Zoom in">
+                <i class="bi bi-zoom-in"></i>
+            </button>
+            <button type="button" id="imageZoomCloseBtn" class="image-zoom-btn" aria-label="Close zoom view" title="Close">
+                <i class="bi bi-x-lg"></i>
+            </button>
+        </div>
+    </div>
+
+    <button type="button" id="imageZoomPrevBtn" class="image-zoom-nav image-zoom-nav--prev d-none" aria-label="Previous image">
+        <i class="bi bi-chevron-left"></i>
+    </button>
+
+    <div id="imageZoomStage" class="image-zoom-lightbox__stage">
+        <img id="imageZoomTarget" src="" alt="Zoomed listing photo" class="image-zoom-lightbox__img" draggable="false">
+    </div>
+
+    <button type="button" id="imageZoomNextBtn" class="image-zoom-nav image-zoom-nav--next d-none" aria-label="Next image">
+        <i class="bi bi-chevron-right"></i>
+    </button>
 </div>

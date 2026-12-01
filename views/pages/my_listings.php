@@ -60,97 +60,183 @@
     </div>
 </main>
 
-<div class="modal fade" id="editListingModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 class="modal-title fs-5">Edit Listing</h2>
+<div class="modal fade" id="editListingModal" tabindex="-1" aria-labelledby="editListingModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content post-item-modal">
+            <div class="modal-header post-item-modal__header">
+                <div class="d-flex align-items-center gap-3">
+                    <span class="post-item-modal__icon" aria-hidden="true">
+                        <i class="bi bi-pencil-square"></i>
+                    </span>
+                    <div>
+                        <h5 class="modal-title fw-bold" id="editListingModalLabel">
+                            Edit Listing
+                        </h5>
+                        <p class="post-item-modal__subtitle mb-0">
+                            Update your item details, pricing, or product photos.
+                        </p>
+                    </div>
+                </div>
                 <button type="button"
-                        class="btn-close"
+                        class="btn-close btn-close-white"
                         data-bs-dismiss="modal"
                         aria-label="Close"></button>
             </div>
-            <form id="editListingForm"
-                  method="POST"
-                  enctype="multipart/form-data"
-                  data-csrf-token="<?= htmlspecialchars($csrfToken) ?>">
-                <input type="hidden" name="listing_id">
-                <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label" for="editListingName">Item Name</label>
-                        <input class="form-control"
-                               id="editListingName"
-                               name="name"
-                               maxlength="120"
-                               required>
-                    </div>
-                    <div class="row g-3 mb-3">
-                        <div class="col-sm-6">
-                            <label class="form-label" for="editListingTransactionType">Transaction Option</label>
-                            <select class="form-select" id="editListingTransactionType" name="transaction_type" required>
-                                <option value="Selling">Sell</option>
-                                <option value="Trading">Trade / Swap</option>
-                                <option value="Renting">Rent</option>
-                                <option value="Borrowing">Borrow / Lend</option>
-                            </select>
+            <div class="modal-body post-item-modal__body">
+                <form id="editListingForm"
+                      method="POST"
+                      enctype="multipart/form-data"
+                      data-csrf-token="<?= htmlspecialchars($csrfToken) ?>"
+                      novalidate>
+                    <input type="hidden" name="listing_id">
+
+                    <div class="row g-4">
+                        <div class="col-md-5">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label fw-semibold mb-0" for="editListingImage">
+                                    Product Photos
+                                </label>
+                                <span class="small text-muted" id="editListingPhotoCount">0 / 5</span>
+                            </div>
+
+                            <label class="post-item-dropzone" id="editListingDropzone" for="editListingImage">
+                                <input type="file"
+                                       class="post-item-dropzone__input"
+                                       id="editListingImage"
+                                       name="images[]"
+                                       accept="image/jpeg,image/png,image/webp"
+                                       multiple>
+
+                                <div class="post-item-dropzone__placeholder" id="editImageDropPlaceholder">
+                                    <span class="post-item-dropzone__badge" aria-hidden="true">
+                                        <i class="bi bi-cloud-arrow-up"></i>
+                                    </span>
+                                    <span class="fw-semibold">Click or drop new photos</span>
+                                    <span class="small text-muted">Leave blank to keep current photos · Up to 5 · Max 2MB each</span>
+                                </div>
+
+                                <div class="post-item-dropzone__preview d-none" id="editImagePreviewContainer">
+                                    <img id="editImagePreview" src="" class="img-fluid" alt="Listing photo preview">
+                                    <span class="post-item-dropzone__change">
+                                        <i class="bi bi-arrow-repeat"></i> Replace photos
+                                    </span>
+                                </div>
+                            </label>
+
+                            <div id="editImageThumbnailsPreview" class="post-item-thumbs d-none mt-2"></div>
                         </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" for="editListingPrice">Price</label>
-                            <input class="form-control"
-                                   type="number"
-                                   id="editListingPrice"
-                                   name="price"
-                                   min="0"
-                                   step="0.01"
-                                   required>
+
+                        <div class="col-md-7">
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold" for="editListingName">
+                                    Item Name
+                                </label>
+                                <input type="text"
+                                       class="form-control"
+                                       id="editListingName"
+                                       name="name"
+                                       placeholder="e.g. CASIO fx-991ES Plus Calculator"
+                                       maxlength="120"
+                                       required>
+                            </div>
+
+                            <div class="row g-3 mb-3">
+                                <div class="col-sm-6">
+                                    <label class="form-label fw-semibold" for="editListingTransactionType">
+                                        Transaction Option
+                                    </label>
+                                    <select class="form-select" id="editListingTransactionType" name="transaction_type" required>
+                                        <option value="Selling">Sell</option>
+                                        <option value="Trading">Trade / Swap</option>
+                                        <option value="Renting">Rent</option>
+                                        <option value="Borrowing">Borrow / Lend</option>
+                                    </select>
+                                </div>
+
+                                <div class="col-sm-6">
+                                    <label class="form-label fw-semibold" for="editListingPrice" id="editListingPriceLabel">
+                                        Price
+                                    </label>
+                                    <div class="input-group">
+                                        <span class="input-group-text fw-semibold">₱</span>
+                                        <input type="number"
+                                               class="form-control"
+                                               id="editListingPrice"
+                                               name="price"
+                                               placeholder="0.00"
+                                               min="0"
+                                               step="0.01"
+                                               required>
+                                    </div>
+                                    <div class="form-text d-none" id="editListingPriceHint">Optional for trade or borrowing; enter 0 when there is no fee.</div>
+                                </div>
+                            </div>
+
+                            <div class="row g-3 mb-3">
+                                <div class="col-sm-6">
+                                    <label class="form-label fw-semibold" for="editListingCategory">
+                                        Category
+                                    </label>
+                                    <select class="form-select" id="editListingCategory" name="category" required>
+                                        <option value="Books">Books</option>
+                                        <option value="Uniforms">Uniforms</option>
+                                        <option value="Electronics">Electronics</option>
+                                        <option value="School Supplies">School Supplies</option>
+                                        <option value="Others">Others</option>
+                                    </select>
+                                </div>
+
+                                <div class="col-sm-6">
+                                    <label class="form-label fw-semibold" for="editListingCondition">
+                                        Condition
+                                    </label>
+                                    <select class="form-select" id="editListingCondition" name="condition" required>
+                                        <option value="New">New — Brand new, unused</option>
+                                        <option value="Like New">Like New — Barely used, no flaws</option>
+                                        <option value="Good">Good — Lightly used, works great</option>
+                                        <option value="Fair">Fair — Visible wear, still functional</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="mb-2">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="form-label fw-semibold mb-0" for="editListingDescription">
+                                        Description
+                                    </label>
+                                    <span class="small text-muted" id="editListingDescriptionCount">0 / 5000</span>
+                                </div>
+                                <textarea class="form-control"
+                                          id="editListingDescription"
+                                          name="description"
+                                          rows="4"
+                                          placeholder="Include meetup spot (e.g., PUP Biñan lobby), inclusions, rental duration, or trade preferences..."
+                                          maxlength="5000"
+                                          required></textarea>
+                            </div>
                         </div>
                     </div>
-                    <div class="row g-3 mb-3">
-                        <div class="col-sm-6">
-                            <label class="form-label" for="editListingCategory">Category</label>
-                            <select class="form-select" id="editListingCategory" name="category" required>
-                                <option value="Books">Books</option>
-                                <option value="Uniforms">Uniforms</option>
-                                <option value="Electronics">Electronics</option>
-                                <option value="School Supplies">School Supplies</option>
-                                <option value="Others">Others</option>
-                            </select>
-                        </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" for="editListingCondition">Condition</label>
-                            <select class="form-select" id="editListingCondition" name="condition" required>
-                                <option value="New">New</option>
-                                <option value="Like New">Like New</option>
-                                <option value="Good">Good</option>
-                                <option value="Fair">Fair</option>
-                            </select>
+
+                    <div id="editListingSubmitStatus" class="alert d-none mt-3 mb-0" role="status" aria-live="polite"></div>
+
+                    <div class="post-item-modal__footer mt-4 pt-3">
+                        <span class="post-item-modal__seller">
+                            <i class="bi bi-person-check-fill"></i>
+                            Editing as
+                            <strong><?= htmlspecialchars($_SESSION["full_name"] ?? "your account") ?></strong>
+                        </span>
+
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+                                Cancel
+                            </button>
+                            <button type="submit" class="btn btn-pup px-4">
+                                <i class="bi bi-check-lg me-1"></i> Save Changes
+                            </button>
                         </div>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="editListingDescription">Description</label>
-                        <textarea class="form-control"
-                                  id="editListingDescription"
-                                  name="description"
-                                  rows="4"
-                                  maxlength="5000"
-                                  required></textarea>
-                    </div>
-                    <div class="mb-2">
-                        <label class="form-label" for="editListingImage">Replace Photos (optional, up to 5)</label>
-                        <input class="form-control"
-                               type="file"
-                               id="editListingImage"
-                               name="images[]"
-                               accept="image/jpeg,image/png,image/webp"
-                               multiple>
-                        <div class="form-text">Leave blank to keep the current photos. JPG, PNG, or WEBP up to 2MB each.</div>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-pup">Save Changes</button>
-                </div>
-            </form>
+                </form>
+            </div>
         </div>
     </div>
 </div>

@@ -95,8 +95,18 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $page = min($page, $totalPages);
         $offset = ($page - 1) * $perPage;
 
+        $keywordsExpr = $conn->driver() === "pgsql"
+            ? "COALESCE((SELECT STRING_AGG(k.keyword, ', ' ORDER BY k.keyword)
+                         FROM chat_flag_keywords fk
+                         INNER JOIN moderation_keywords k ON k.keyword_id = fk.keyword_id
+                         WHERE fk.flag_id = f.flag_id), '')"
+            : "COALESCE((SELECT GROUP_CONCAT(k.keyword ORDER BY k.keyword SEPARATOR ', ')
+                         FROM chat_flag_keywords fk
+                         INNER JOIN moderation_keywords k ON k.keyword_id = fk.keyword_id
+                         WHERE fk.flag_id = f.flag_id), '')";
+
         $query = "SELECT f.flag_id, f.sender_user_id, f.recipient_user_id, f.channel_id,
-                         f.message_text, f.matched_keywords, f.severity, f.direction,
+                         f.message_text, {$keywordsExpr} AS matched_keywords, f.severity, f.direction,
                          f.status, f.moderator_note, f.created_at,
                          sender.username AS sender_username, sender.full_name AS sender_full_name,
                          recipient.username AS recipient_username
@@ -325,8 +335,8 @@ if ($action === "flag_check") {
         $insertStmt = appdb_prepare(
             $conn,
             "INSERT INTO chat_flagged_messages
-                (sender_user_id, recipient_user_id, channel_id, message_text, matched_keywords, severity, direction)
-             VALUES (?, ?, ?, ?, ?, ?, ?)"
+                (sender_user_id, recipient_user_id, channel_id, message_text, severity, direction)
+             VALUES (?, ?, ?, ?, ?, ?)"
         );
         if (!$insertStmt) {
             appdb_close($conn);
@@ -335,12 +345,11 @@ if ($action === "flag_check") {
 
         appdb_stmt_bind_param(
             $insertStmt,
-            "iisssss",
+            "iissss",
             $senderUserId,
             $recipientUserId,
             $channelValue,
             $messageText,
-            $matchedStr,
             $evaluation["severity"],
             $direction
         );
@@ -349,8 +358,51 @@ if ($action === "flag_check") {
             appdb_close($conn);
             chatSafetyJsonResponse(500, ["success" => false, "message" => "Unable to record flagged message."]);
         }
-        $flagId = appdb_insert_id($conn);
+        $flagId = (int) appdb_insert_id($conn);
         appdb_stmt_close($insertStmt);
+
+        if ($flagId > 0) {
+            $kwUpsertSql = $conn->driver() === "pgsql"
+                ? "INSERT INTO moderation_keywords (keyword, severity) VALUES (?, ?) ON CONFLICT (keyword) DO NOTHING"
+                : "INSERT IGNORE INTO moderation_keywords (keyword, severity) VALUES (?, ?)";
+            $kwLinkSql = $conn->driver() === "pgsql"
+                ? "INSERT INTO chat_flag_keywords (flag_id, keyword_id) VALUES (?, ?) ON CONFLICT DO NOTHING"
+                : "INSERT IGNORE INTO chat_flag_keywords (flag_id, keyword_id) VALUES (?, ?)";
+
+            foreach ($evaluation["matched"] as $rawKw) {
+                $kw = mb_strtolower(trim((string) $rawKw), "UTF-8");
+                if ($kw === "") {
+                    continue;
+                }
+                $kwInsert = appdb_prepare($conn, $kwUpsertSql);
+                if ($kwInsert) {
+                    appdb_stmt_bind_param($kwInsert, "ss", $kw, $evaluation["severity"]);
+                    appdb_stmt_execute($kwInsert);
+                    appdb_stmt_close($kwInsert);
+                }
+
+                $kwLookup = appdb_prepare($conn, "SELECT keyword_id FROM moderation_keywords WHERE keyword = ? LIMIT 1");
+                if ($kwLookup) {
+                    $keywordId = 0;
+                    appdb_stmt_bind_param($kwLookup, "s", $kw);
+                    if (appdb_stmt_execute($kwLookup)) {
+                        appdb_stmt_bind_result($kwLookup, $keywordId);
+                        if (appdb_stmt_fetch($kwLookup) && (int) $keywordId > 0) {
+                            appdb_stmt_close($kwLookup);
+                            $kwLink = appdb_prepare($conn, $kwLinkSql);
+                            if ($kwLink) {
+                                $kid = (int) $keywordId;
+                                appdb_stmt_bind_param($kwLink, "ii", $flagId, $kid);
+                                appdb_stmt_execute($kwLink);
+                                appdb_stmt_close($kwLink);
+                            }
+                            continue;
+                        }
+                    }
+                    appdb_stmt_close($kwLookup);
+                }
+            }
+        }
     }
 
     appdb_close($conn);

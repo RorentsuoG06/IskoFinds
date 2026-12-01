@@ -164,13 +164,23 @@ if ($action === "create") {
 
     $listingStmt = appdb_prepare(
         $conn,
-        "SELECT l.listing_id, l.name, l.image_path, l.transaction_type, l.price,
+        "SELECT l.listing_id, l.name,
+                COALESCE(
+                    (SELECT i.image_path
+                     FROM marketplace_listing_images i
+                     WHERE i.listing_id = l.listing_id
+                     ORDER BY i.sort_order ASC, i.image_id ASC
+                     LIMIT 1),
+                    'images/no-image.jpg'
+                ) AS image_path,
+                tt.name AS transaction_type, l.price,
                 l.seller_user_id, seller.full_name, seller.username
          FROM marketplace_listings l
          INNER JOIN users seller ON seller.user_id = l.seller_user_id
+         INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id
          WHERE l.listing_id = ?
          LIMIT 1
-         FOR UPDATE"
+         FOR UPDATE OF l"
     );
     if (!$listingStmt) {
         error_log("Unable to prepare marketplace transaction listing lookup.");

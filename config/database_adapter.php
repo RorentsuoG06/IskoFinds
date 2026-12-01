@@ -99,6 +99,9 @@ final class AppDatabaseConnection
         $identityColumns = [
             "users" => "user_id",
             "inquiries" => "inquiry_id",
+            "listing_categories" => "category_id",
+            "listing_conditions" => "condition_id",
+            "transaction_types" => "transaction_type_id",
             "marketplace_listings" => "listing_id",
             "marketplace_listing_images" => "image_id",
             "marketplace_comments" => "comment_id",
@@ -106,7 +109,9 @@ final class AppDatabaseConnection
             "marketplace_reports" => "report_id",
             "chat_user_blocks" => "block_id",
             "chat_flagged_messages" => "flag_id",
+            "moderation_keywords" => "keyword_id",
             "marketplace_transactions" => "transaction_id",
+            "auth_otps" => "otp_id",
             "email_otps" => "otp_id",
             "password_resets" => "reset_id",
         ];

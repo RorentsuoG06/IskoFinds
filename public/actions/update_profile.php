@@ -13,7 +13,8 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
 $userId = (int) $_SESSION["user_id"];
 $fullName = trim($_POST["full_name"] ?? "");
 $username = trim($_POST["username"] ?? "");
-$courseYear = trim($_POST["course_year"] ?? "");
+$course = trim($_POST["course"] ?? "");
+$yearLevel = trim($_POST["year_level"] ?? "");
 $contactInfo = trim($_POST["contact_info"] ?? "");
 $bio = trim($_POST["bio"] ?? "");
 
@@ -107,14 +108,15 @@ if (isset($_FILES["avatar"]) && $_FILES["avatar"]["error"] !== UPLOAD_ERR_NO_FIL
     }
 }
 
-$courseYearParam = $courseYear !== "" ? mb_substr($courseYear, 0, 100) : null;
+$courseParam = $course !== "" ? mb_substr($course, 0, 80) : null;
+$yearLevelParam = $yearLevel !== "" ? mb_substr($yearLevel, 0, 30) : null;
 $contactInfoParam = $contactInfo !== "" ? mb_substr($contactInfo, 0, 100) : null;
 $bioParam = $bio !== "" ? mb_substr($bio, 0, 255) : null;
 
 $updateStmt = appdb_prepare(
     $conn,
     "UPDATE users
-     SET full_name = ?, username = ?, course_year = ?, contact_info = ?, bio = ?, avatar_path = ?
+     SET full_name = ?, username = ?, course = ?, year_level = ?, contact_info = ?, bio = ?, avatar_path = ?
      WHERE user_id = ?"
 );
 
@@ -126,10 +128,11 @@ if (!$updateStmt) {
 
 appdb_stmt_bind_param(
     $updateStmt,
-    "ssssssi",
+    "sssssssi",
     $fullName,
     $username,
-    $courseYearParam,
+    $courseParam,
+    $yearLevelParam,
     $contactInfoParam,
     $bioParam,
     $newAvatarPath,

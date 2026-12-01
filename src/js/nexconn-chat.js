@@ -32,6 +32,7 @@ if (appElement && statusElement) {
     const listingCollapseBtn = document.getElementById("chatListingCollapseBtn");
     const listingDismissBtn = document.getElementById("chatListingDismissBtn");
     const sendListingBtn = document.getElementById("chatSendListingBtn");
+    const requestTxBtn = document.getElementById("chatRequestTxBtn");
     const viewListingLink = document.getElementById("chatViewListingLink");
     let chatApp = null;
     let activePeerNexconnId = "";
@@ -904,6 +905,54 @@ if (appElement && statusElement) {
                 );
                 sendListingBtn.innerHTML = originalHtml;
                 sendListingBtn.disabled = false;
+            }
+        });
+    }
+
+    if (requestTxBtn) {
+        requestTxBtn.addEventListener("click", async () => {
+            if (!activeListingContext || !activeListingContext.listingId || requestTxBtn.disabled) {
+                return;
+            }
+            if (activeListingPeerId && (blockedNexconnIds.has(activeListingPeerId) || blockedByNexconnIds.has(activeListingPeerId))) {
+                showSafetyBanner("Cannot request a transaction because this user is blocked.", "danger");
+                return;
+            }
+            if (!window.confirm(
+                "Send a transaction request to this seller? This records an agreement only; IskoFinds will not process payment."
+            )) {
+                return;
+            }
+
+            requestTxBtn.disabled = true;
+            const originalHtml = requestTxBtn.innerHTML;
+            requestTxBtn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Sending…';
+
+            const formData = new FormData();
+            formData.set("action", "create");
+            formData.set("listing_id", String(activeListingContext.listingId));
+
+            try {
+                const payload = await requestJson("api/transactions.php", {
+                    method: "POST",
+                    headers: {
+                        "X-CSRF-Token": csrfToken
+                    },
+                    body: formData
+                });
+                requestTxBtn.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>Request Sent';
+                showSafetyBanner(
+                    payload.message || "Transaction request sent! Track or confirm it on the Transactions page.",
+                    "success",
+                    8000
+                );
+            } catch (error) {
+                showSafetyBanner(
+                    error instanceof Error ? error.message : "Unable to send the transaction request.",
+                    "danger"
+                );
+                requestTxBtn.innerHTML = originalHtml;
+                requestTxBtn.disabled = false;
             }
         });
     }

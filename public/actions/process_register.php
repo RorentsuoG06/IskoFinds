@@ -85,8 +85,8 @@ appdb_stmt_close($checkStmt);
 
 /* Verify the latest unexpired OTP for this email. */
 $otpQuery = "SELECT otp_id, otp_hash, attempts
-             FROM email_otps
-             WHERE email = ? AND expires_at > NOW()
+             FROM auth_otps
+             WHERE email = ? AND purpose = 'register' AND expires_at > NOW()
              ORDER BY otp_id DESC
              LIMIT 1";
 
@@ -125,7 +125,7 @@ if ((int) $attempts >= 5) {
 if (!password_verify($otp, $otpHash)) {
     $attemptStmt = appdb_prepare(
         $conn,
-        "UPDATE email_otps SET attempts = attempts + 1 WHERE otp_id = ?"
+        "UPDATE auth_otps SET attempts = attempts + 1 WHERE otp_id = ?"
     );
     if ($attemptStmt) {
         appdb_stmt_bind_param($attemptStmt, "i", $otpId);
@@ -167,7 +167,7 @@ appdb_stmt_bind_param(
 if (appdb_stmt_execute($stmt)) {
     appdb_stmt_close($stmt);
 
-    $cleanupStmt = appdb_prepare($conn, "DELETE FROM email_otps WHERE email = ?");
+    $cleanupStmt = appdb_prepare($conn, "DELETE FROM auth_otps WHERE email = ? AND purpose = 'register'");
     if ($cleanupStmt) {
         appdb_stmt_bind_param($cleanupStmt, "s", $email);
         appdb_stmt_execute($cleanupStmt);
