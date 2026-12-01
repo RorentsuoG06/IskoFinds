@@ -13,6 +13,7 @@ use App\Controllers\ProfileController;
 use App\Controllers\ChatController;
 use App\Controllers\ModerationController;
 use App\Controllers\TransactionController;
+use App\Controllers\AdminController;
 
 $router = new Router();
 
@@ -29,6 +30,17 @@ $router->get("/profile", ProfileController::class, "index");
 $router->get("/chats", ChatController::class, "index");
 $router->get("/transactions", TransactionController::class, "index");
 $router->get("/moderation", ModerationController::class, "index");
+
+// Admin Control Panel
+$router->get("/admin", AdminController::class, "index");
+$router->get("/admin-login", AdminController::class, "login");
+$router->post("/admin-login", AdminController::class, "authenticate");
+$router->get("/admin-logout", AdminController::class, "logout");
+$router->post("/admin-logout", AdminController::class, "logout");
+$router->get("/admin/login", AdminController::class, "login");
+$router->post("/admin/login", AdminController::class, "authenticate");
+$router->get("/admin/logout", AdminController::class, "logout");
+$router->post("/admin/logout", AdminController::class, "logout");
 
 // Auth
 $router->get("/login", AuthController::class, "login");
