@@ -108,6 +108,12 @@ $navCsrfToken = $isLoggedIn ? csrfToken() : "";
 
                 <?php if ($isAdminUser): ?>
                     <li class="nav-item">
+                        <a class="nav-link <?= $currentPage === 'admin' ? 'active' : '' ?>"
+                           href="admin.php">
+                            Admin Panel
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link <?= $currentPage === 'moderation' ? 'active' : '' ?>"
                            href="moderation.php">
                             Moderation
