@@ -12,6 +12,44 @@ function ratingsJsonResponse(int $statusCode, array $data): void
     exit;
 }
 
+function findQualifyingTransactionId(AppDatabaseConnection $conn, int $sellerUserId, int $viewerId): ?int
+{
+    if ($viewerId < 1 || $sellerUserId < 1 || $viewerId === $sellerUserId) {
+        return null;
+    }
+
+    $stmt = appdb_prepare(
+        $conn,
+        "SELECT transaction_id
+         FROM marketplace_transactions
+         WHERE seller_user_id = ?
+           AND buyer_user_id = ?
+           AND status IN ('accepted', 'completed')
+         ORDER BY created_at DESC, transaction_id DESC
+         LIMIT 1"
+    );
+    if (!$stmt) {
+        return null;
+    }
+
+    appdb_stmt_bind_param($stmt, "ii", $sellerUserId, $viewerId);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        return null;
+    }
+
+    $txId = 0;
+    appdb_stmt_bind_result($stmt, $txId);
+    $found = appdb_stmt_fetch($stmt);
+    appdb_stmt_close($stmt);
+    return $found ? (int) $txId : null;
+}
+
+function viewerHasAgreementWithSeller(AppDatabaseConnection $conn, int $sellerUserId, int $viewerId): bool
+{
+    return findQualifyingTransactionId($conn, $sellerUserId, $viewerId) !== null;
+}
+
 function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId, int $viewerId): array
 {
     $summaryStmt = appdb_prepare(
@@ -20,6 +58,8 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
          FROM marketplace_seller_ratings
          WHERE seller_user_id = ?"
     );
+    $avgRating = null;
+    $ratingCount = 0;
     appdb_stmt_bind_param($summaryStmt, "i", $sellerUserId);
     appdb_stmt_execute($summaryStmt);
     appdb_stmt_bind_result($summaryStmt, $avgRating, $ratingCount);
@@ -35,6 +75,8 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
              WHERE seller_user_id = ? AND rater_user_id = ?
              LIMIT 1"
         );
+        $vRating = 0;
+        $vReview = null;
         appdb_stmt_bind_param($viewerStmt, "ii", $sellerUserId, $viewerId);
         appdb_stmt_execute($viewerStmt);
         appdb_stmt_bind_result($viewerStmt, $vRating, $vReview);
@@ -78,6 +120,7 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
     return [
         "averageRating" => (int) $ratingCount > 0 ? round((float) $avgRating, 1) : null,
         "totalRatings" => (int) $ratingCount,
+        "canRate" => viewerHasAgreementWithSeller($conn, $sellerUserId, $viewerId),
         "viewerRating" => $viewerRating,
         "reviews" => $reviews,
     ];
@@ -162,6 +205,7 @@ if (!$listingStmt) {
     appdb_close($conn);
     ratingsJsonResponse(500, ["success" => false, "message" => "Unable to verify the listing."]);
 }
+$listingSellerId = 0;
 appdb_stmt_bind_param($listingStmt, "i", $listingId);
 appdb_stmt_execute($listingStmt);
 appdb_stmt_bind_result($listingStmt, $listingSellerId);
@@ -177,23 +221,31 @@ if ((int) $listingSellerId !== (int) $sellerUserId) {
     ratingsJsonResponse(422, ["success" => false, "message" => "The listing does not belong to this seller."]);
 }
 
-$listingIdParam = (int) $listingId;
+$qualifyingTxId = findQualifyingTransactionId($conn, (int) $sellerUserId, $viewerId);
+if ($qualifyingTxId === null) {
+    appdb_close($conn);
+    ratingsJsonResponse(403, [
+        "success" => false,
+        "message" => "You can only rate this seller after reaching an accepted agreement or completing a transaction with them."
+    ]);
+}
+
 $reviewParam = $reviewText !== "" ? $reviewText : null;
 
 $upsertSql = $conn->driver() === "pgsql"
     ? "INSERT INTO marketplace_seller_ratings
-         (seller_user_id, rater_user_id, listing_id, rating, review_text)
+         (seller_user_id, rater_user_id, transaction_id, rating, review_text)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (seller_user_id, rater_user_id) DO UPDATE SET
-           listing_id = EXCLUDED.listing_id,
+           transaction_id = EXCLUDED.transaction_id,
            rating = EXCLUDED.rating,
            review_text = EXCLUDED.review_text,
            updated_at = CURRENT_TIMESTAMP"
     : "INSERT INTO marketplace_seller_ratings
-         (seller_user_id, rater_user_id, listing_id, rating, review_text)
+         (seller_user_id, rater_user_id, transaction_id, rating, review_text)
        VALUES (?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
-           listing_id = VALUES(listing_id),
+           transaction_id = VALUES(transaction_id),
            rating = VALUES(rating),
            review_text = VALUES(review_text)";
 $upsertStmt = appdb_prepare(
@@ -204,7 +256,7 @@ if (!$upsertStmt) {
     appdb_close($conn);
     ratingsJsonResponse(500, ["success" => false, "message" => "Unable to save your rating."]);
 }
-appdb_stmt_bind_param($upsertStmt, "iiiis", $sellerUserId, $viewerId, $listingIdParam, $rating, $reviewParam);
+appdb_stmt_bind_param($upsertStmt, "iiiis", $sellerUserId, $viewerId, $qualifyingTxId, $rating, $reviewParam);
 if (!appdb_stmt_execute($upsertStmt)) {
     appdb_stmt_close($upsertStmt);
     appdb_close($conn);

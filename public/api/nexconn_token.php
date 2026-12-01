@@ -111,11 +111,22 @@ if (array_key_exists("listing_id", $request)) {
 if ($listingId !== null) {
     $peerStmt = appdb_prepare(
         $conn,
-        "SELECT l.seller_user_id, l.name, l.price, l.transaction_type,
-                l.category, l.item_condition, l.image_path,
+        "SELECT l.seller_user_id, l.name, l.price, tt.name AS transaction_type,
+                c.name AS category, cond.name AS item_condition,
+                COALESCE(
+                    (SELECT i.image_path
+                     FROM marketplace_listing_images i
+                     WHERE i.listing_id = l.listing_id
+                     ORDER BY i.sort_order ASC, i.image_id ASC
+                     LIMIT 1),
+                    'images/no-image.jpg'
+                ) AS image_path,
                 u.full_name, u.username, u.avatar_path
          FROM marketplace_listings l
          INNER JOIN users u ON u.user_id = l.seller_user_id
+         INNER JOIN listing_categories c ON c.category_id = l.category_id
+         INNER JOIN listing_conditions cond ON cond.condition_id = l.condition_id
+         INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id
          WHERE l.listing_id = ?
          LIMIT 1"
     );

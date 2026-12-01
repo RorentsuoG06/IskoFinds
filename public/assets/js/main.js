@@ -179,6 +179,7 @@
         const meta = document.getElementById("sellerRatingMeta");
         const reviewsList = document.getElementById("sellerReviewsList");
         const ratingForm = document.getElementById("sellerRatingForm");
+        const ratingGateNote = document.getElementById("sellerRatingGateNote");
         const ratingInput = document.getElementById("sellerReviewInput");
         const average = result.averageRating;
         const count = Number(result.totalRatings) || 0;
@@ -226,9 +227,13 @@
         }
 
         if (ratingForm) {
-            const mayRate = ratingForm.dataset.authenticated === "true" &&
+            const isSignedInBuyer = ratingForm.dataset.authenticated === "true" &&
                 !product.isOwnListing && Boolean(product.listingId);
+            const mayRate = isSignedInBuyer && Boolean(result.canRate);
             ratingForm.classList.toggle("d-none", !mayRate);
+            if (ratingGateNote) {
+                ratingGateNote.classList.toggle("d-none", !(isSignedInBuyer && !mayRate));
+            }
             selectedSellerRating = Number(result.viewerRating?.rating) || 0;
             if (ratingInput) {
                 ratingInput.value = result.viewerRating?.reviewText || "";
@@ -538,7 +543,9 @@
         const ratingForm = document.getElementById("sellerRatingForm");
         if (ratingForm) {
             ratingForm.dataset.authenticated = document.getElementById("contactSellerBtn")?.dataset.authenticated || "false";
+            ratingForm.classList.add("d-none");
         }
+        document.getElementById("sellerRatingGateNote")?.classList.add("d-none");
         const ratingStatus = document.getElementById("sellerRatingStatus");
         setFeatureStatus(ratingStatus, "");
         setFeatureStatus(document.getElementById("listingCommentStatus"), "");
@@ -1178,19 +1185,142 @@
         const modalElement = document.getElementById("editListingModal");
         const editTransactionType = document.getElementById("editListingTransactionType");
         const editPrice = document.getElementById("editListingPrice");
+        const editPriceLabel = document.getElementById("editListingPriceLabel");
+        const editPriceHint = document.getElementById("editListingPriceHint");
+        const editDescription = document.getElementById("editListingDescription");
+        const editDescriptionCount = document.getElementById("editListingDescriptionCount");
+        const editImageInput = document.getElementById("editListingImage");
+        const editDropzone = document.getElementById("editListingDropzone");
+        const editPhotoCount = document.getElementById("editListingPhotoCount");
+        const editPlaceholder = document.getElementById("editImageDropPlaceholder");
+        const editPreviewContainer = document.getElementById("editImagePreviewContainer");
+        const editPreviewImg = document.getElementById("editImagePreview");
+        const editThumbsContainer = document.getElementById("editImageThumbnailsPreview");
+        const editSubmitStatus = document.getElementById("editListingSubmitStatus");
         let listings = [];
         let currentPage = 1;
         let totalPages = 1;
+        let editPreviewUrls = [];
+
+        function revokeEditPreviewUrls() {
+            editPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+            editPreviewUrls = [];
+        }
+
+        function setEditModalStatus(message, type = "info") {
+            if (!editSubmitStatus) {
+                return;
+            }
+            if (!message) {
+                editSubmitStatus.textContent = "";
+                editSubmitStatus.className = "alert d-none mt-3 mb-0";
+                return;
+            }
+            editSubmitStatus.textContent = message;
+            editSubmitStatus.className = `alert alert-${type} mt-3 mb-0`;
+        }
+
+        function renderEditPhotoPreviewUrls(urls) {
+            const list = Array.isArray(urls) ? urls.filter(Boolean).slice(0, 5) : [];
+            if (editPhotoCount) {
+                editPhotoCount.textContent = `${list.length} / 5`;
+            }
+            if (!editPlaceholder || !editPreviewContainer || !editPreviewImg || !editThumbsContainer) {
+                return;
+            }
+            if (list.length === 0) {
+                editPlaceholder.classList.remove("d-none");
+                editPreviewContainer.classList.add("d-none");
+                editPreviewImg.src = "";
+                editThumbsContainer.replaceChildren();
+                editThumbsContainer.classList.add("d-none");
+                return;
+            }
+            editPlaceholder.classList.add("d-none");
+            editPreviewContainer.classList.remove("d-none");
+            editPreviewImg.src = list[0];
+            editThumbsContainer.replaceChildren();
+            if (list.length > 1) {
+                list.forEach((src, index) => {
+                    const thumb = document.createElement("img");
+                    thumb.src = src;
+                    thumb.alt = `Photo ${index + 1}`;
+                    thumb.addEventListener("click", (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        editPreviewImg.src = src;
+                    });
+                    editThumbsContainer.append(thumb);
+                });
+                editThumbsContainer.classList.remove("d-none");
+            } else {
+                editThumbsContainer.classList.add("d-none");
+            }
+        }
+
+        function updateEditDescriptionCount() {
+            if (editDescription && editDescriptionCount) {
+                editDescriptionCount.textContent = `${editDescription.value.length} / 5000`;
+            }
+        }
 
         function updateEditPriceRequirement() {
-            const optionalPrice = ["Trading", "Borrowing"].includes(editTransactionType?.value);
+            const txType = editTransactionType?.value || "Selling";
+            const optionalPrice = ["Trading", "Borrowing"].includes(txType);
             if (editPrice) {
                 editPrice.required = !optionalPrice;
                 editPrice.min = optionalPrice ? "0" : "0.01";
             }
+            if (editPriceLabel) {
+                if (txType === "Renting") {
+                    editPriceLabel.textContent = "Rental Fee";
+                } else if (optionalPrice) {
+                    editPriceLabel.textContent = "Fee / Value (optional)";
+                } else {
+                    editPriceLabel.textContent = "Price";
+                }
+            }
+            editPriceHint?.classList.toggle("d-none", !optionalPrice);
         }
 
         editTransactionType?.addEventListener("change", updateEditPriceRequirement);
+        editDescription?.addEventListener("input", updateEditDescriptionCount);
+        editImageInput?.addEventListener("change", function () {
+            revokeEditPreviewUrls();
+            const files = Array.from(editImageInput.files || []).slice(0, 5);
+            if (files.length === 0) {
+                return;
+            }
+            editPreviewUrls = files.map((file) => URL.createObjectURL(file));
+            renderEditPhotoPreviewUrls(editPreviewUrls);
+        });
+        if (editDropzone && editImageInput) {
+            ["dragenter", "dragover"].forEach((evt) => {
+                editDropzone.addEventListener(evt, (e) => {
+                    e.preventDefault();
+                    editDropzone.classList.add("is-dragover");
+                });
+            });
+            ["dragleave", "drop"].forEach((evt) => {
+                editDropzone.addEventListener(evt, (e) => {
+                    e.preventDefault();
+                    editDropzone.classList.remove("is-dragover");
+                });
+            });
+            editDropzone.addEventListener("drop", (e) => {
+                const dropped = e.dataTransfer?.files;
+                if (dropped && dropped.length > 0) {
+                    const dt = new DataTransfer();
+                    Array.from(dropped).slice(0, 5).forEach((f) => dt.items.add(f));
+                    editImageInput.files = dt.files;
+                    editImageInput.dispatchEvent(new Event("change"));
+                }
+            });
+        }
+        modalElement?.addEventListener("hidden.bs.modal", function () {
+            revokeEditPreviewUrls();
+            setEditModalStatus("");
+        });
         updateEditPriceRequirement();
 
         function setStatus(message, type = "info") {
@@ -1310,7 +1440,14 @@
                 editForm.querySelector('[name="condition"]').value = listing.condition;
                 editForm.querySelector('[name="description"]').value = listing.description;
                 editForm.querySelector('[name="images[]"]').value = "";
+                revokeEditPreviewUrls();
+                const existingImages = Array.isArray(listing.images) && listing.images.length
+                    ? listing.images
+                    : (listing.image ? [listing.image] : []);
+                renderEditPhotoPreviewUrls(existingImages);
+                updateEditDescriptionCount();
                 updateEditPriceRequirement();
+                setEditModalStatus("");
                 bootstrap.Modal.getOrCreateInstance(modalElement).show();
                 return;
             }
@@ -1352,7 +1489,7 @@
 
             const submitButton = editForm.querySelector('button[type="submit"]');
             submitButton.disabled = true;
-            setStatus("Saving listing…", "info");
+            setEditModalStatus("Saving changes…", "info");
             const formData = new FormData(editForm);
             formData.set("action", "update");
             try {
@@ -1362,7 +1499,7 @@
                 await loadListings(currentPage, "Listing updated.");
             } catch (error) {
                 console.error("Marketplace listing could not be updated.", error);
-                setStatus(
+                setEditModalStatus(
                     error instanceof Error ? error.message : "Unable to update the listing.",
                     "danger"
                 );
@@ -2018,8 +2155,174 @@
         loadTransactions();
     }
 
+    function setupImageZoomLightbox() {
+        const lightbox = document.getElementById("imageZoomLightbox");
+        const stage = document.getElementById("imageZoomStage");
+        const img = document.getElementById("imageZoomTarget");
+        const counter = document.getElementById("imageZoomCounter");
+        const zoomInBtn = document.getElementById("imageZoomInBtn");
+        const zoomOutBtn = document.getElementById("imageZoomOutBtn");
+        const zoomResetBtn = document.getElementById("imageZoomResetBtn");
+        const closeBtn = document.getElementById("imageZoomCloseBtn");
+        const prevBtn = document.getElementById("imageZoomPrevBtn");
+        const nextBtn = document.getElementById("imageZoomNextBtn");
+        const productImageEl = document.getElementById("productImage");
+        const zoomTriggerBtn = document.getElementById("productImageZoomBtn");
+
+        if (!lightbox || !stage || !img || !productImageEl) {
+            return;
+        }
+
+        let galleryImages = [];
+        let currentIndex = 0;
+        let scale = 1;
+        let offsetX = 0;
+        let offsetY = 0;
+        let isDragging = false;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let movedDuringDrag = false;
+
+        function applyTransform() {
+            img.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+            img.classList.toggle("is-zoomed", scale > 1);
+            if (zoomResetBtn) {
+                zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+            }
+        }
+
+        function resetZoom() {
+            scale = 1;
+            offsetX = 0;
+            offsetY = 0;
+            applyTransform();
+        }
+
+        function setScale(nextScale) {
+            scale = Math.min(4, Math.max(1, Math.round(nextScale * 100) / 100));
+            if (scale === 1) {
+                offsetX = 0;
+                offsetY = 0;
+            }
+            applyTransform();
+        }
+
+        function showIndex(index) {
+            if (!galleryImages.length) {
+                return;
+            }
+            currentIndex = (index + galleryImages.length) % galleryImages.length;
+            img.src = galleryImages[currentIndex];
+            resetZoom();
+            if (counter) {
+                counter.textContent = `${currentIndex + 1} / ${galleryImages.length}`;
+            }
+            const hasMultiple = galleryImages.length > 1;
+            prevBtn?.classList.toggle("d-none", !hasMultiple);
+            nextBtn?.classList.toggle("d-none", !hasMultiple);
+        }
+
+        function openLightbox() {
+            const thumbs = Array.from(document.querySelectorAll("#productImageThumbnails [data-gallery-image]"))
+                .map((btn) => btn.dataset.galleryImage)
+                .filter(Boolean);
+            const currentSrc = productImageEl.getAttribute("src") || "";
+            galleryImages = thumbs.length ? thumbs : (currentSrc ? [currentSrc] : []);
+            if (!galleryImages.length) {
+                return;
+            }
+            const idx = galleryImages.findIndex((src) => currentSrc.endsWith(src) || src === currentSrc);
+            lightbox.classList.remove("d-none");
+            showIndex(idx >= 0 ? idx : 0);
+        }
+
+        function closeLightbox() {
+            lightbox.classList.add("d-none");
+            resetZoom();
+        }
+
+        productImageEl.addEventListener("click", openLightbox);
+        zoomTriggerBtn?.addEventListener("click", openLightbox);
+        closeBtn?.addEventListener("click", closeLightbox);
+        zoomInBtn?.addEventListener("click", () => setScale(scale + 0.5));
+        zoomOutBtn?.addEventListener("click", () => setScale(scale - 0.5));
+        zoomResetBtn?.addEventListener("click", resetZoom);
+        prevBtn?.addEventListener("click", () => showIndex(currentIndex - 1));
+        nextBtn?.addEventListener("click", () => showIndex(currentIndex + 1));
+
+        stage.addEventListener("click", (e) => {
+            if (e.target === stage) {
+                closeLightbox();
+            }
+        });
+
+        stage.addEventListener("wheel", (e) => {
+            e.preventDefault();
+            setScale(scale + (e.deltaY < 0 ? 0.25 : -0.25));
+        }, { passive: false });
+
+        img.addEventListener("pointerdown", (e) => {
+            if (scale <= 1) {
+                return;
+            }
+            isDragging = true;
+            movedDuringDrag = false;
+            dragStartX = e.clientX - offsetX;
+            dragStartY = e.clientY - offsetY;
+            img.classList.add("is-dragging");
+            img.setPointerCapture(e.pointerId);
+        });
+
+        img.addEventListener("pointermove", (e) => {
+            if (!isDragging) {
+                return;
+            }
+            movedDuringDrag = true;
+            offsetX = e.clientX - dragStartX;
+            offsetY = e.clientY - dragStartY;
+            applyTransform();
+        });
+
+        img.addEventListener("pointerup", () => {
+            if (!isDragging) {
+                return;
+            }
+            isDragging = false;
+            img.classList.remove("is-dragging");
+        });
+
+        img.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (movedDuringDrag) {
+                movedDuringDrag = false;
+                return;
+            }
+            setScale(scale > 1 ? 1 : 2);
+        });
+
+        document.addEventListener("keydown", (e) => {
+            if (lightbox.classList.contains("d-none")) {
+                return;
+            }
+            if (e.key === "Escape") {
+                closeLightbox();
+            } else if (e.key === "ArrowLeft" && galleryImages.length > 1) {
+                showIndex(currentIndex - 1);
+            } else if (e.key === "ArrowRight" && galleryImages.length > 1) {
+                showIndex(currentIndex + 1);
+            } else if (e.key === "+" || e.key === "=") {
+                setScale(scale + 0.5);
+            } else if (e.key === "-") {
+                setScale(scale - 0.5);
+            } else if (e.key === "0") {
+                resetZoom();
+            }
+        });
+    }
+
     document.addEventListener("DOMContentLoaded", function () {
         setupProductFeatures();
+        setupImageZoomLightbox();
         setupItemListing();
         setupMyListings();
         setupTransactionsPage();

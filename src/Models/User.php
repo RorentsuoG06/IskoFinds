@@ -10,7 +10,7 @@ class User extends Model
     public function findById(int $userId): ?array
     {
         $stmt = $this->db()->prepare(
-            "SELECT user_id, full_name, email, username, course_year, contact_info, bio, avatar_path, is_admin, created_at
+            "SELECT user_id, full_name, email, username, course, year_level, contact_info, bio, avatar_path, is_admin, created_at
              FROM users
              WHERE user_id = :id
              LIMIT 1"

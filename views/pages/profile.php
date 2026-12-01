@@ -170,23 +170,35 @@
                             </div>
                         </div>
 
-                        <!-- Course + Contact -->
+                        <!-- Course + Year Level -->
                         <div class="row g-3 mb-3">
-                            <div class="col-md-6">
-                                <label class="form-label" for="profileCourseYear">Course &amp; Year</label>
+                            <div class="col-md-7">
+                                <label class="form-label" for="profileCourse">Course / Program</label>
                                 <div class="input-group">
                                     <span class="input-group-text"><i class="bi bi-mortarboard"></i></span>
                                     <input type="text"
                                            class="form-control"
-                                           id="profileCourseYear"
-                                           name="course_year"
-                                           placeholder="e.g. BSIT 3-1"
-                                           maxlength="100"
-                                           value="<?= htmlspecialchars($courseYear ?? "") ?>">
+                                           id="profileCourse"
+                                           name="course"
+                                           placeholder="e.g. BSIT"
+                                           maxlength="80"
+                                           value="<?= htmlspecialchars($course ?? "") ?>">
                                 </div>
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-label" for="profileContact">Contact / Meetup Info</label>
+                            <div class="col-md-5">
+                                <label class="form-label" for="profileYearLevel">Year Level</label>
+                                <select class="form-select" id="profileYearLevel" name="year_level">
+                                    <option value="">Select year</option>
+                                    <?php foreach (["1st Year", "2nd Year", "3rd Year", "4th Year", "5th Year", "Graduate"] as $yl): ?>
+                                        <option value="<?= $yl ?>" <?= ($yearLevel ?? "") === $yl ? "selected" : "" ?>><?= $yl ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Contact -->
+                        <div class="mb-3">
+                            <label class="form-label" for="profileContact">Contact / Meetup Info</label>
                                 <div class="input-group">
                                     <span class="input-group-text"><i class="bi bi-telephone"></i></span>
                                     <input type="text"
@@ -196,7 +208,6 @@
                                            placeholder="Messenger link or mobile no."
                                            maxlength="100"
                                            value="<?= htmlspecialchars($contactInfo ?? "") ?>">
-                                </div>
                             </div>
                         </div>
 

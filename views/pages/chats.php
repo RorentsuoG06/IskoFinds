@@ -80,6 +80,11 @@
                                 class="btn btn-sm btn-pup">
                             <i class="bi bi-send-fill me-1"></i>Send Item to Chat
                         </button>
+                        <button type="button"
+                                id="chatRequestTxBtn"
+                                class="btn btn-sm btn-warning fw-semibold">
+                            <i class="bi bi-bag-check-fill me-1"></i>Request Transaction
+                        </button>
                         <a id="chatViewListingLink"
                            href="products.php"
                            class="btn btn-sm btn-outline-pup">View Listing</a>
@@ -126,4 +131,4 @@
     </div>
 </div>
 
-<script type="module" src="assets/js/nexconn-chat.bundle.js?v=8"></script>
+<script type="module" src="assets/js/nexconn-chat.bundle.js?v=9"></script>

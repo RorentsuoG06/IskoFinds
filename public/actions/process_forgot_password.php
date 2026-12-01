@@ -47,10 +47,10 @@ if ($newPassword !== $confirmPassword) {
 
 $resetStmt = appdb_prepare(
     $conn,
-    "SELECT reset_id, otp_hash, attempts
-     FROM password_resets
-     WHERE email = ? AND expires_at > NOW()
-     ORDER BY reset_id DESC
+    "SELECT otp_id, otp_hash, attempts
+     FROM auth_otps
+     WHERE email = ? AND purpose = 'password_reset' AND expires_at > NOW()
+     ORDER BY otp_id DESC
      LIMIT 1"
 );
 if (!$resetStmt) {
@@ -84,7 +84,7 @@ if ((int) $attempts >= 5) {
 if (!password_verify($otp, $otpHash)) {
     $attemptStmt = appdb_prepare(
         $conn,
-        "UPDATE password_resets SET attempts = attempts + 1 WHERE reset_id = ?"
+        "UPDATE auth_otps SET attempts = attempts + 1 WHERE otp_id = ?"
     );
     if ($attemptStmt) {
         appdb_stmt_bind_param($attemptStmt, "i", $resetId);
@@ -108,7 +108,7 @@ appdb_stmt_bind_param($updateStmt, "ss", $newHash, $email);
 if (appdb_stmt_execute($updateStmt)) {
     appdb_stmt_close($updateStmt);
 
-    $cleanupStmt = appdb_prepare($conn, "DELETE FROM password_resets WHERE email = ?");
+    $cleanupStmt = appdb_prepare($conn, "DELETE FROM auth_otps WHERE email = ? AND purpose = 'password_reset'");
     if ($cleanupStmt) {
         appdb_stmt_bind_param($cleanupStmt, "s", $email);
         appdb_stmt_execute($cleanupStmt);

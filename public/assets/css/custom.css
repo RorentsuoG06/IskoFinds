@@ -1754,12 +1754,161 @@ nc-chat-ui-app-provider {
     }
 }
 
-#imagePreview {
+#imagePreview,
+#editImagePreview {
     width: 100%;
     max-height: 250px;
     border-radius: 14px;
     background: var(--canvas);
     object-fit: contain;
+}
+
+.product-gallery-main {
+    position: relative;
+}
+
+.product-gallery-main .product-modal-image {
+    cursor: zoom-in;
+}
+
+.product-zoom-trigger {
+    position: absolute;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.7rem;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 999px;
+    background: rgba(31, 15, 15, 0.72);
+    color: #fff;
+    font-size: 0.78rem;
+    font-weight: 600;
+    backdrop-filter: blur(6px);
+    transition: background 0.18s ease, transform 0.18s ease;
+}
+
+.product-zoom-trigger:hover {
+    background: var(--pup-maroon);
+    transform: translateY(-1px);
+}
+
+.image-zoom-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    background: rgba(18, 12, 12, 0.94);
+    backdrop-filter: blur(8px);
+}
+
+.image-zoom-lightbox__toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.85rem 1.25rem;
+    color: #fff;
+    z-index: 2;
+}
+
+.image-zoom-lightbox__counter {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.image-zoom-lightbox__controls {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.image-zoom-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.3rem;
+    height: 2.3rem;
+    padding: 0 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.image-zoom-btn--text {
+    font-size: 0.82rem;
+    font-weight: 700;
+    min-width: 3.4rem;
+}
+
+.image-zoom-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.image-zoom-lightbox__stage {
+    position: relative;
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    padding: 1rem 3.5rem 2rem;
+    user-select: none;
+}
+
+.image-zoom-lightbox__img {
+    max-width: 90vw;
+    max-height: 82vh;
+    object-fit: contain;
+    border-radius: 10px;
+    transition: transform 0.16s ease-out;
+    cursor: zoom-in;
+}
+
+.image-zoom-lightbox__img.is-zoomed {
+    cursor: grab;
+}
+
+.image-zoom-lightbox__img.is-dragging {
+    transition: none;
+    cursor: grabbing;
+}
+
+.image-zoom-nav {
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.8rem;
+    height: 2.8rem;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font-size: 1.25rem;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.image-zoom-nav:hover {
+    background: rgba(255, 255, 255, 0.26);
+}
+
+.image-zoom-nav--prev {
+    left: 1rem;
+}
+
+.image-zoom-nav--next {
+    right: 1rem;
 }
 
 .modal-content {
@@ -1776,8 +1925,9 @@ nc-chat-ui-app-provider {
 .footer {
     margin-top: auto;
     padding: 2.25rem 0 1.25rem;
-    background: #340000;
-    color: rgba(255, 255, 255, 0.75);
+    border-top: 1px solid rgba(255, 223, 0, 0.22);
+    background: linear-gradient(105deg, #5f0000 0%, #800000 55%, #911010 100%);
+    color: rgba(255, 255, 255, 0.84);
 }
 
 .footer h5 {
