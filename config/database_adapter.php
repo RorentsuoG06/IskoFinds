@@ -111,6 +111,8 @@ final class AppDatabaseConnection
             "chat_flagged_messages" => "flag_id",
             "moderation_keywords" => "keyword_id",
             "marketplace_transactions" => "transaction_id",
+            "forum_posts" => "post_id",
+            "forum_comments" => "comment_id",
             "auth_otps" => "otp_id",
             "email_otps" => "otp_id",
             "password_resets" => "reset_id",

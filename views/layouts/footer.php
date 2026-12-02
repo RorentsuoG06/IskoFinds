@@ -36,10 +36,10 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="assets/js/main.js?v=20"></script>
+<script src="assets/js/main.js?v=23"></script>
 <script src="assets/js/reports.js?v=1"></script>
 <?php if (isset($_SESSION['user_id']) && ($currentPage ?? '') !== 'chats'): ?>
-<script type="module" src="assets/js/nav-chat-notifier.bundle.js?v=4"></script>
+<script type="module" src="assets/js/nav-chat-notifier.bundle.js?v=7"></script>
 <?php endif; ?>
 
 </body>

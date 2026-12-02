@@ -1,5 +1,8 @@
 import {
     AreaCode,
+    BaseChannel,
+    ChannelHandler,
+    ChannelType,
     ConnectionStatus,
     ConnectionStatusHandler,
     DirectChannelIdentifier,
@@ -643,25 +646,24 @@ if (appElement && statusElement) {
         let channelListLoaded = false;
         let conversationSelected = false;
 
-        function updateUnreadSummary() {
-            const unreadChannels = [...chatChannels.values()]
-                .filter((channel) => Number(channel.unreadCount) > 0);
-            const unreadMessages = unreadChannels.reduce(
-                (total, channel) => total + Number(channel.unreadCount),
-                0
+        function applyUnreadDisplay(unreadMessages, unreadConversations) {
+            const safeMessages = Math.max(0, Number.parseInt(String(unreadMessages ?? 0), 10) || 0);
+            const safeConversations = Math.max(
+                0,
+                Number.parseInt(String(unreadConversations ?? (safeMessages > 0 ? 1 : 0)), 10) || 0
             );
             try {
-                window.localStorage.setItem("pupmarket_unread_chats", String(unreadMessages));
+                window.localStorage.setItem("pupmarket_unread_chats", String(safeMessages));
             } catch {
                 // Ignore storage errors.
             }
-            const badgeText = unreadMessages > 99 ? "99+" : String(unreadMessages);
+            const badgeText = safeMessages > 99 ? "99+" : String(safeMessages);
             document.querySelectorAll("[data-nav-chat-badge]").forEach((badge) => {
                 badge.textContent = badgeText;
-                badge.classList.toggle("d-none", unreadMessages === 0);
+                badge.classList.toggle("d-none", safeMessages === 0);
                 badge.setAttribute(
                     "aria-label",
-                    `${unreadMessages} unread chat message${unreadMessages === 1 ? "" : "s"}`
+                    `${safeMessages} unread chat message${safeMessages === 1 ? "" : "s"}`
                 );
             });
             const summary = document.getElementById("nexconnUnreadSummary");
@@ -669,14 +671,69 @@ if (appElement && statusElement) {
                 return;
             }
 
-            if (unreadMessages > 0) {
+            if (safeMessages > 0) {
                 summary.textContent =
-                    `${unreadChannels.length} unread conversation${unreadChannels.length === 1 ? "" : "s"} · ` +
-                    `${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}`;
+                    `${safeConversations} unread conversation${safeConversations === 1 ? "" : "s"} · ` +
+                    `${safeMessages} unread message${safeMessages === 1 ? "" : "s"}`;
                 summary.dataset.state = "unread";
             } else {
                 summary.textContent = "No unread conversations.";
                 summary.dataset.state = "clear";
+            }
+        }
+
+        function updateUnreadSummary() {
+            const unreadChannels = [...chatChannels.values()]
+                .filter((channel) => Number(channel.unreadCount) > 0);
+            const unreadMessages = unreadChannels.reduce(
+                (total, channel) => total + Number(channel.unreadCount),
+                0
+            );
+            applyUnreadDisplay(unreadMessages, unreadChannels.length);
+        }
+
+        async function refreshUnreadFromEngine() {
+            let unreadConversations = 0;
+            let unreadMessages = 0;
+            let resolved = false;
+
+            try {
+                const channelsResult = await BaseChannel.getUnreadChannels([ChannelType.DIRECT]);
+                if (channelsResult && channelsResult.isOk && Array.isArray(channelsResult.data)) {
+                    const activeUnread = channelsResult.data.filter(
+                        (ch) => Number(ch?.unreadCount) > 0
+                    );
+                    unreadConversations = activeUnread.length;
+                    unreadMessages = activeUnread.reduce(
+                        (sum, ch) => sum + (Number(ch?.unreadCount) || 0),
+                        0
+                    );
+                    resolved = true;
+                }
+            } catch {
+                // Fall back to getTotalUnreadCount below.
+            }
+
+            if (!resolved || unreadMessages === 0) {
+                try {
+                    const totalResult = await BaseChannel.getTotalUnreadCount();
+                    if (totalResult && totalResult.isOk && typeof totalResult.data === "number") {
+                        const totalCount = Math.max(0, totalResult.data);
+                        if (!resolved || totalCount > unreadMessages) {
+                            unreadMessages = totalCount;
+                            if (totalCount > 0 && unreadConversations === 0) {
+                                unreadConversations = 1;
+                            }
+                            resolved = true;
+                        }
+                    }
+                } catch {
+                    // Ignore transient engine errors.
+                }
+            }
+
+            if (resolved) {
+                applyUnreadDisplay(unreadMessages, unreadConversations);
             }
         }
 
@@ -736,6 +793,8 @@ if (appElement && statusElement) {
                 listingContextEl.classList.toggle("d-none", activePeerNexconnId !== activeListingPeerId);
             }
             setStatus("Conversation opened. Messages appear here.", "connected");
+            window.setTimeout(() => void refreshUnreadFromEngine(), 400);
+            window.setTimeout(() => void refreshUnreadFromEngine(), 1200);
         });
         chatApp.addEventListener("MESSAGE_WILL_SEND", ({ data }) => {
             const peerId = String(data?.channelIdentifier?.channelId || activePeerNexconnId || "");
@@ -774,10 +833,27 @@ if (appElement && statusElement) {
         appElement.replaceChildren(chatRoot);
         installChatTheme(chatRoot);
 
+        NCEngine.addChannelHandler(
+            "pupmarket-chat-unread",
+            new ChannelHandler({
+                onChannelsSyncComplete() {
+                    void refreshUnreadFromEngine();
+                },
+                onChannelUnreadStatusSync() {
+                    void refreshUnreadFromEngine();
+                },
+                onChannelStatusSyncCompleted() {
+                    void refreshUnreadFromEngine();
+                }
+            })
+        );
+
         NCEngine.addMessageHandler(
             "pupmarket-safety-handler",
             new MessageHandler({
                 onMessageReceived({ messages }) {
+                    void refreshUnreadFromEngine();
+                    window.setTimeout(() => void refreshUnreadFromEngine(), 450);
                     if (!Array.isArray(messages)) {
                         return;
                     }
@@ -817,6 +893,9 @@ if (appElement && statusElement) {
         }
 
         setStatus("Connected to Nexconn.", "connected");
+        void refreshUnreadFromEngine();
+        window.setTimeout(() => void refreshUnreadFromEngine(), 700);
+        window.setTimeout(() => void refreshUnreadFromEngine(), 2000);
         if (session.peer) {
             setStatus("Opening the seller conversation…", "loading");
             const opened = await openChannelWhenReady(

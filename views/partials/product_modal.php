@@ -155,8 +155,25 @@
                                           rows="2"
                                           placeholder="Ask a question or share a helpful detail..."
                                           required></textarea>
+                                <div id="listingCommentImagePreviewWrap" class="comment-image-preview d-none mt-2">
+                                    <img id="listingCommentImagePreview" src="" alt="Attached photo preview">
+                                    <button type="button"
+                                            id="listingCommentImageClear"
+                                            class="btn btn-sm btn-outline-danger py-0 px-2"
+                                            aria-label="Remove attached photo">&times;</button>
+                                </div>
                                 <div class="listing-comment-composer__footer">
-                                    <span class="small text-muted">Keep it kind and relevant to this listing.</span>
+                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                        <label class="btn btn-sm btn-outline-secondary mb-0" for="listingCommentImage">
+                                            <i class="bi bi-image me-1"></i>Add Photo
+                                        </label>
+                                        <input type="file"
+                                               id="listingCommentImage"
+                                               name="image"
+                                               accept="image/jpeg,image/png,image/webp"
+                                               class="d-none">
+                                        <span class="small text-muted">Keep it kind and relevant to this listing.</span>
+                                    </div>
                                     <button type="submit" class="btn btn-pup">
                                         <i class="bi bi-send"></i> Post
                                     </button>

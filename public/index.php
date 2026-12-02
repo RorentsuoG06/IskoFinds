@@ -11,6 +11,7 @@ use App\Controllers\ContactController;
 use App\Controllers\AuthController;
 use App\Controllers\ProfileController;
 use App\Controllers\ChatController;
+use App\Controllers\ForumController;
 use App\Controllers\ModerationController;
 use App\Controllers\TransactionController;
 
@@ -20,6 +21,7 @@ $router = new Router();
 $router->get("/", HomeController::class, "index");
 $router->get("/index", HomeController::class, "index");
 $router->get("/products", ProductController::class, "index");
+$router->get("/forum", ForumController::class, "index");
 $router->get("/my-listings", ProductController::class, "myListings");
 $router->get("/my_listings", ProductController::class, "myListings");
 $router->get("/about", AboutController::class, "index");

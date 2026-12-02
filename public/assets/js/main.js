@@ -339,6 +339,21 @@
         text.textContent = comment.commentText;
         content.append(heading, text);
 
+        if (comment.imagePath) {
+            const imgLink = document.createElement("a");
+            imgLink.href = comment.imagePath;
+            imgLink.target = "_blank";
+            imgLink.rel = "noopener noreferrer";
+            imgLink.className = "comment-attached-image-link";
+            const attachedImg = document.createElement("img");
+            attachedImg.src = comment.imagePath;
+            attachedImg.alt = "Comment attachment";
+            attachedImg.className = "comment-attached-image";
+            attachedImg.loading = "lazy";
+            imgLink.append(attachedImg);
+            content.append(imgLink);
+        }
+
         const replies = document.createElement("div");
         replies.className = "listing-comment__replies";
         (comment.replies || []).forEach((reply) => renderComment(reply, replies, true));
@@ -372,8 +387,29 @@
                 replyInput.maxLength = 1000;
                 replyInput.placeholder = "Write a reply...";
                 replyInput.required = true;
+                const replyFileInput = document.createElement("input");
+                replyFileInput.type = "file";
+                replyFileInput.accept = "image/jpeg,image/png,image/webp";
+                replyFileInput.className = "d-none";
+                const replyPhotoBtn = document.createElement("button");
+                replyPhotoBtn.type = "button";
+                replyPhotoBtn.className = "btn btn-sm btn-outline-secondary";
+                replyPhotoBtn.innerHTML = '<i class="bi bi-image me-1"></i>Photo';
+                replyPhotoBtn.addEventListener("click", () => replyFileInput.click());
+                const replyPhotoName = document.createElement("span");
+                replyPhotoName.className = "small text-muted align-self-center d-none";
+                replyFileInput.addEventListener("change", () => {
+                    const f = replyFileInput.files?.[0];
+                    if (f) {
+                        replyPhotoName.textContent = f.name;
+                        replyPhotoName.classList.remove("d-none");
+                    } else {
+                        replyPhotoName.textContent = "";
+                        replyPhotoName.classList.add("d-none");
+                    }
+                });
                 const controls = document.createElement("div");
-                controls.className = "d-flex gap-2 mt-2";
+                controls.className = "d-flex flex-wrap gap-2 mt-2";
                 const submit = document.createElement("button");
                 submit.type = "submit";
                 submit.className = "btn btn-sm btn-pup";
@@ -389,7 +425,7 @@
                 const status = document.createElement("span");
                 status.className = "small d-none";
                 status.setAttribute("role", "status");
-                controls.append(submit, cancel);
+                controls.append(submit, replyPhotoBtn, replyFileInput, replyPhotoName, cancel);
                 replyForm.append(replyInput, controls, status);
                 replyForm.addEventListener("submit", async function (event) {
                     event.preventDefault();
@@ -404,6 +440,9 @@
                     formData.set("listing_id", String(activeProduct.listingId));
                     formData.set("parent_comment_id", String(comment.commentId));
                     formData.set("comment_text", commentText);
+                    if (replyFileInput.files?.[0]) {
+                        formData.set("image", replyFileInput.files[0]);
+                    }
                     try {
                         const result = await requestFeatureJson("api/comments.php", {
                             method: "POST",
@@ -876,6 +915,44 @@
             }
         });
 
+        const commentImageInput = document.getElementById("listingCommentImage");
+        const commentImagePreviewWrap = document.getElementById("listingCommentImagePreviewWrap");
+        const commentImagePreview = document.getElementById("listingCommentImagePreview");
+        const commentImageClear = document.getElementById("listingCommentImageClear");
+        let commentPreviewUrl = null;
+
+        function clearCommentImageSelection() {
+            if (commentPreviewUrl) {
+                URL.revokeObjectURL(commentPreviewUrl);
+                commentPreviewUrl = null;
+            }
+            if (commentImageInput) {
+                commentImageInput.value = "";
+            }
+            if (commentImagePreview) {
+                commentImagePreview.src = "";
+            }
+            commentImagePreviewWrap?.classList.add("d-none");
+        }
+
+        commentImageInput?.addEventListener("change", function () {
+            if (commentPreviewUrl) {
+                URL.revokeObjectURL(commentPreviewUrl);
+                commentPreviewUrl = null;
+            }
+            const file = commentImageInput.files?.[0];
+            if (!file) {
+                clearCommentImageSelection();
+                return;
+            }
+            commentPreviewUrl = URL.createObjectURL(file);
+            if (commentImagePreview) {
+                commentImagePreview.src = commentPreviewUrl;
+            }
+            commentImagePreviewWrap?.classList.remove("d-none");
+        });
+        commentImageClear?.addEventListener("click", clearCommentImageSelection);
+
         document.getElementById("listingCommentForm")?.addEventListener("submit", async function (event) {
             event.preventDefault();
             const form = event.currentTarget;
@@ -892,6 +969,9 @@
             const formData = new FormData();
             formData.set("listing_id", String(activeProduct.listingId));
             formData.set("comment_text", input.value.trim());
+            if (commentImageInput?.files?.[0]) {
+                formData.set("image", commentImageInput.files[0]);
+            }
 
             try {
                 const result = await requestFeatureJson("api/comments.php", {
@@ -904,6 +984,7 @@
                 renderComment(result.comment, list);
                 updateListingCommentCount();
                 input.value = "";
+                clearCommentImageSelection();
                 setFeatureStatus(status, "Comment posted.");
             } catch (error) {
                 console.error("Listing comment could not be posted.", error);
@@ -2320,6 +2401,113 @@
         });
     }
 
+    function setupEmailCodeLogin() {
+        const toggleBtn = document.getElementById("toggleEmailCodeLoginBtn");
+        const form = document.getElementById("emailCodeLoginForm");
+        const emailInput = document.getElementById("otpLoginEmail");
+        const mainEmailInput =
+            document.getElementById("loginEmail") ||
+            document.getElementById("registerEmail");
+        const sendBtn = document.getElementById("sendLoginOtpBtn");
+        const statusEl = document.getElementById("loginOtpStatus");
+        const rememberCheckbox = document.getElementById("rememberMe");
+        const rememberHidden = document.getElementById("otpLoginRememberMe");
+        const codeInput = document.getElementById("otpLoginCode");
+
+        if (!toggleBtn || !form || !emailInput || !sendBtn) {
+            return;
+        }
+
+        let cooldownTimer = null;
+
+        function setOtpStatus(message, isError = false) {
+            if (!statusEl) {
+                return;
+            }
+            statusEl.textContent = message;
+            statusEl.className = `small mb-2 ${isError ? "text-danger" : "text-success"}`;
+        }
+
+        function startCooldown(seconds) {
+            let remaining = Math.max(1, Number(seconds) || 60);
+            sendBtn.disabled = true;
+            sendBtn.textContent = `Resend (${remaining}s)`;
+            if (cooldownTimer) {
+                window.clearInterval(cooldownTimer);
+            }
+            cooldownTimer = window.setInterval(() => {
+                remaining -= 1;
+                if (remaining <= 0) {
+                    window.clearInterval(cooldownTimer);
+                    cooldownTimer = null;
+                    sendBtn.disabled = false;
+                    sendBtn.textContent = "Send Code";
+                } else {
+                    sendBtn.textContent = `Resend (${remaining}s)`;
+                }
+            }, 1000);
+        }
+
+        function syncRemember() {
+            if (rememberHidden && rememberCheckbox) {
+                rememberHidden.value = rememberCheckbox.checked ? "1" : "0";
+            }
+        }
+
+        rememberCheckbox?.addEventListener("change", syncRemember);
+        syncRemember();
+
+        toggleBtn.addEventListener("click", () => {
+            const willShow = form.classList.contains("d-none");
+            form.classList.toggle("d-none", !willShow);
+            if (willShow) {
+                if (!emailInput.value.trim() && mainEmailInput?.value.trim()) {
+                    emailInput.value = mainEmailInput.value.trim();
+                }
+                emailInput.focus();
+            }
+        });
+
+        sendBtn.addEventListener("click", async () => {
+            const email = emailInput.value.trim().toLowerCase();
+            if (!email || !email.endsWith("@iskolarngbayan.pup.edu.ph")) {
+                setOtpStatus("Enter your valid @iskolarngbayan.pup.edu.ph webmail first.", true);
+                emailInput.focus();
+                return;
+            }
+
+            sendBtn.disabled = true;
+            sendBtn.textContent = "Sending…";
+            try {
+                const response = await fetch("api/send_login_otp.php", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email })
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) {
+                    setOtpStatus(result.message || "Could not send sign-in code.", true);
+                    if (result.retry_after) {
+                        startCooldown(result.retry_after);
+                    } else {
+                        sendBtn.disabled = false;
+                        sendBtn.textContent = "Send Code";
+                    }
+                    return;
+                }
+                setOtpStatus(result.message || "Sign-in code sent to your PUP Webmail.", false);
+                startCooldown(60);
+                codeInput?.focus();
+            } catch {
+                setOtpStatus("Network error while sending sign-in code.", true);
+                sendBtn.disabled = false;
+                sendBtn.textContent = "Send Code";
+            }
+        });
+
+        form.addEventListener("submit", syncRemember);
+    }
+
     document.addEventListener("DOMContentLoaded", function () {
         setupProductFeatures();
         setupImageZoomLightbox();
@@ -2327,6 +2515,7 @@
         setupMyListings();
         setupTransactionsPage();
         setupAuthForms();
+        setupEmailCodeLogin();
         setupAuthTabAnimation();
         setupLoginHeroAnimation();
         setupRememberMeOption();

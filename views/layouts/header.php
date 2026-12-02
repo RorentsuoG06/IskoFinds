@@ -26,7 +26,7 @@ if (!isset($currentPage)) {
           href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
     <link rel="stylesheet"
-          href="assets/css/custom.css?v=23">
+          href="assets/css/custom.css?v=26">
 </head>
 <body>
 
@@ -87,6 +87,13 @@ $navCsrfToken = $isLoggedIn ? csrfToken() : "";
                     <a class="nav-link <?= $currentPage === 'products' ? 'active' : '' ?>"
                        href="products.php">
                         Products
+                    </a>
+                </li>
+
+                <li class="nav-item">
+                    <a class="nav-link <?= $currentPage === 'forum' ? 'active' : '' ?>"
+                       href="forum.php">
+                        Forum
                     </a>
                 </li>
 
