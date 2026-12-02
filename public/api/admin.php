@@ -17,20 +17,11 @@ function adminApiResponse(int $statusCode, array $payload): void
     exit;
 }
 
-if (!isset($_SESSION["user_id"])) {
+if (!Session::isAuthenticated()) {
     adminApiResponse(401, ["success" => false, "message" => "Authentication required."]);
 }
 
-$isAdmin = !empty($_SESSION["is_admin"]);
-if (!$isAdmin) {
-    try {
-        $isAdmin = Session::isAdmin();
-    } catch (Throwable $e) {
-        $isAdmin = false;
-    }
-}
-
-if (!$isAdmin) {
+if (!Session::isAdmin()) {
     adminApiResponse(403, ["success" => false, "message" => "Administrator access required."]);
 }
 
