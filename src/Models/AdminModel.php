@@ -3,9 +3,12 @@ declare(strict_types=1);
 
 namespace App\Models;
 
-use App\Core\Session;
+use App\Core\Database;
+use App\Core\Model;
+use PDO;
+use Throwable;
 
-class AdminModel
+class AdminModel extends Model
 {
     public const VALID_CATEGORIES = [
         "Books",
@@ -36,261 +39,52 @@ class AdminModel
         "cancelled",
     ];
 
-    private function &store(): array
+    private function isPgsql(): bool
     {
-        Session::start();
-
-        if (!isset($_SESSION["admin_panel_store"]) || !is_array($_SESSION["admin_panel_store"])) {
-            $_SESSION["admin_panel_store"] = $this->defaultStore();
-        }
-
-        return $_SESSION["admin_panel_store"];
+        return Database::getInstance()->getDriver() === "pgsql";
     }
 
-    private function defaultStore(): array
+    private function adminCondition(bool $isAdmin): string
     {
-        return [
-            "next_ids" => [
-                "user" => 5,
-                "listing" => 6,
-                "transaction" => 4,
-                "inquiry" => 3,
-            ],
-            "users" => [
-                [
-                    "user_id" => 1,
-                    "full_name" => "IskoFinds Administrator",
-                    "email" => "admin@iskolarngbayan.pup.edu.ph",
-                    "username" => "isko_admin",
-                    "password_hash" => password_hash("Admin@123456", PASSWORD_DEFAULT),
-                    "course_year" => "Admin Office",
-                    "contact_info" => "admin@iskolarngbayan.pup.edu.ph",
-                    "is_admin" => true,
-                    "created_at" => "2026-11-20 09:00:00",
-                ],
-                [
-                    "user_id" => 2,
-                    "full_name" => "PUPMarket Test Student",
-                    "email" => "teststudent@iskolarngbayan.pup.edu.ph",
-                    "username" => "pupmarket_test_student",
-                    "password_hash" => password_hash("Student@123", PASSWORD_DEFAULT),
-                    "course_year" => "BSIT 3-1",
-                    "contact_info" => "0917-000-0001",
-                    "is_admin" => false,
-                    "created_at" => "2026-11-22 10:15:00",
-                ],
-                [
-                    "user_id" => 3,
-                    "full_name" => "PUPMarket Test Seller",
-                    "email" => "testseller@iskolarngbayan.pup.edu.ph",
-                    "username" => "pupmarket_test_seller",
-                    "password_hash" => password_hash("Seller@123", PASSWORD_DEFAULT),
-                    "course_year" => "BSBA 2-2",
-                    "contact_info" => "0917-000-0002",
-                    "is_admin" => false,
-                    "created_at" => "2026-11-23 14:30:00",
-                ],
-                [
-                    "user_id" => 4,
-                    "full_name" => "Maria Clara Santos",
-                    "email" => "mcsantos@iskolarngbayan.pup.edu.ph",
-                    "username" => "mc_santos",
-                    "password_hash" => password_hash("Student@123", PASSWORD_DEFAULT),
-                    "course_year" => "BSA 4-1",
-                    "contact_info" => "0918-555-0192",
-                    "is_admin" => false,
-                    "created_at" => "2026-11-25 16:45:00",
-                ],
-            ],
-            "listings" => [
-                [
-                    "listing_id" => 1,
-                    "seller_user_id" => 3,
-                    "name" => "Data Structures in Java Book",
-                    "price" => 550.00,
-                    "transaction_type" => "Selling",
-                    "category" => "Books",
-                    "item_condition" => "Good",
-                    "description" => "Clean copy with minimal highlights, ideal for CS/IT students.",
-                    "image_path" => "images/datastructuresinjava.jpg",
-                    "created_at" => "2026-11-26 09:20:00",
-                ],
-                [
-                    "listing_id" => 2,
-                    "seller_user_id" => 3,
-                    "name" => "Modern Database Management Book",
-                    "price" => 780.00,
-                    "transaction_type" => "Selling",
-                    "category" => "Books",
-                    "item_condition" => "Good",
-                    "description" => "Complete pages, well-kept textbook for database systems.",
-                    "image_path" => "images/mdm.jpg",
-                    "created_at" => "2026-11-27 11:00:00",
-                ],
-                [
-                    "listing_id" => 3,
-                    "seller_user_id" => 4,
-                    "name" => "OOP Reviewer",
-                    "price" => 50.00,
-                    "transaction_type" => "Selling",
-                    "category" => "School Supplies",
-                    "item_condition" => "Like New",
-                    "description" => "Printed Object-Oriented Programming reviewer with sample problems.",
-                    "image_path" => "images/oopreviewer.jpg",
-                    "created_at" => "2026-11-28 13:10:00",
-                ],
-                [
-                    "listing_id" => 4,
-                    "seller_user_id" => 4,
-                    "name" => "PUPBC Uniform Set - Women",
-                    "price" => 800.00,
-                    "transaction_type" => "Selling",
-                    "category" => "Uniforms",
-                    "item_condition" => "Like New",
-                    "description" => "Size Medium, worn only a few times.",
-                    "image_path" => "images/unifset.jpg",
-                    "created_at" => "2026-11-29 08:45:00",
-                ],
-                [
-                    "listing_id" => 5,
-                    "seller_user_id" => 2,
-                    "name" => "Scientific Calculator fx-991ES",
-                    "price" => 650.00,
-                    "transaction_type" => "Renting",
-                    "category" => "Electronics",
-                    "item_condition" => "Good",
-                    "description" => "Available for exam week rental or meetup at PUP Biñan.",
-                    "image_path" => "images/iskofinds-logo.png",
-                    "created_at" => "2026-11-30 15:00:00",
-                ],
-            ],
-            "transactions" => [
-                [
-                    "transaction_id" => 1,
-                    "listing_id" => 1,
-                    "listing_name_snapshot" => "Data Structures in Java Book",
-                    "listing_image_snapshot" => "images/datastructuresinjava.jpg",
-                    "transaction_type" => "Selling",
-                    "price_snapshot" => 550.00,
-                    "buyer_user_id" => 2,
-                    "buyer_name_snapshot" => "PUPMarket Test Student",
-                    "buyer_username_snapshot" => "pupmarket_test_student",
-                    "seller_user_id" => 3,
-                    "seller_name_snapshot" => "PUPMarket Test Seller",
-                    "seller_username_snapshot" => "pupmarket_test_seller",
-                    "status" => "completed",
-                    "created_at" => "2026-11-28 10:00:00",
-                ],
-                [
-                    "transaction_id" => 2,
-                    "listing_id" => 4,
-                    "listing_name_snapshot" => "PUPBC Uniform Set - Women",
-                    "listing_image_snapshot" => "images/unifset.jpg",
-                    "transaction_type" => "Selling",
-                    "price_snapshot" => 800.00,
-                    "buyer_user_id" => 2,
-                    "buyer_name_snapshot" => "PUPMarket Test Student",
-                    "buyer_username_snapshot" => "pupmarket_test_student",
-                    "seller_user_id" => 4,
-                    "seller_name_snapshot" => "Maria Clara Santos",
-                    "seller_username_snapshot" => "mc_santos",
-                    "status" => "accepted",
-                    "created_at" => "2026-11-29 14:20:00",
-                ],
-                [
-                    "transaction_id" => 3,
-                    "listing_id" => 5,
-                    "listing_name_snapshot" => "Scientific Calculator fx-991ES",
-                    "listing_image_snapshot" => "images/iskofinds-logo.png",
-                    "transaction_type" => "Renting",
-                    "price_snapshot" => 650.00,
-                    "buyer_user_id" => 4,
-                    "buyer_name_snapshot" => "Maria Clara Santos",
-                    "buyer_username_snapshot" => "mc_santos",
-                    "seller_user_id" => 2,
-                    "seller_name_snapshot" => "PUPMarket Test Student",
-                    "seller_username_snapshot" => "pupmarket_test_student",
-                    "status" => "pending",
-                    "created_at" => "2026-11-30 16:05:00",
-                ],
-            ],
-            "inquiries" => [
-                [
-                    "inquiry_id" => 1,
-                    "name" => "Juan Dela Cruz",
-                    "email" => "jdelacruz@iskolarngbayan.pup.edu.ph",
-                    "subject" => "Verification question",
-                    "message" => "How long does student email OTP verification usually take?",
-                    "submitted_at" => "2026-11-29 09:30:00",
-                ],
-                [
-                    "inquiry_id" => 2,
-                    "name" => "Ana Reyes",
-                    "email" => "areyes@iskolarngbayan.pup.edu.ph",
-                    "subject" => "Campus meetup guidelines",
-                    "message" => "Where is the recommended meetup spot inside PUP Biñan?",
-                    "submitted_at" => "2026-11-30 11:15:00",
-                ],
-            ],
-        ];
-    }
-
-    public function authenticateAdmin(string $identifier, string $password): array
-    {
-        $store = &$this->store();
-        $needle = strtolower(trim($identifier));
-
-        foreach ($store["users"] as $user) {
-            $emailMatch = strtolower((string) $user["email"]) === $needle;
-            $usernameMatch = strtolower((string) $user["username"]) === $needle;
-
-            if ($emailMatch || $usernameMatch) {
-                if (!password_verify($password, (string) $user["password_hash"])) {
-                    return ["ok" => false, "reason" => "invalid"];
-                }
-                if (empty($user["is_admin"])) {
-                    return ["ok" => false, "reason" => "forbidden"];
-                }
-                return ["ok" => true, "user" => $user];
-            }
+        if ($this->isPgsql()) {
+            return $isAdmin ? "is_admin = TRUE" : "is_admin = FALSE";
         }
-
-        return ["ok" => false, "reason" => "invalid"];
+        return $isAdmin ? "is_admin = 1" : "is_admin = 0";
     }
 
     public function getDashboardStats(): array
     {
-        $store = &$this->store();
-        $users = $store["users"];
-        $listings = $store["listings"];
-        $transactions = $store["transactions"];
-        $inquiries = $store["inquiries"];
+        $usersTotal = (int) $this->scalar("SELECT COUNT(*) FROM users");
+        $adminsTotal = (int) $this->scalar("SELECT COUNT(*) FROM users WHERE " . $this->adminCondition(true));
 
-        $adminsTotal = count(array_filter($users, static fn(array $u): bool => !empty($u["is_admin"])));
-        $listingsValue = array_reduce($listings, static fn(float $sum, array $l): float => $sum + (float) $l["price"], 0.0);
+        $listingsTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings");
+        $listingsValue = (float) $this->scalar("SELECT COALESCE(SUM(price), 0) FROM marketplace_listings");
 
-        $txPending = count(array_filter($transactions, static fn(array $t): bool => $t["status"] === "pending"));
-        $txAccepted = count(array_filter($transactions, static fn(array $t): bool => $t["status"] === "accepted"));
-        $txCompleted = count(array_filter($transactions, static fn(array $t): bool => $t["status"] === "completed"));
-        $txCancelled = count(array_filter($transactions, static fn(array $t): bool => $t["status"] === "cancelled"));
-        $txVolume = array_reduce(
-            $transactions,
-            static fn(float $sum, array $t): float => $t["status"] === "completed" ? $sum + (float) $t["price_snapshot"] : $sum,
-            0.0
+        $txTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions");
+        $txPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'pending'");
+        $txAccepted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'accepted'");
+        $txCompleted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'completed'");
+        $txCancelled = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'cancelled'");
+        $txVolume = (float) $this->scalar(
+            "SELECT COALESCE(SUM(price_snapshot), 0) FROM marketplace_transactions WHERE status = 'completed'"
         );
+
+        $pendingReports = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_reports WHERE status = 'pending'");
+        $pendingChatFlags = (int) $this->scalar("SELECT COUNT(*) FROM chat_flagged_messages WHERE status = 'pending'");
+        $inquiriesTotal = (int) $this->scalar("SELECT COUNT(*) FROM inquiries");
 
         return [
             "users" => [
-                "total" => count($users),
+                "total" => $usersTotal,
                 "admins" => $adminsTotal,
-                "students" => max(0, count($users) - $adminsTotal),
+                "students" => max(0, $usersTotal - $adminsTotal),
             ],
             "listings" => [
-                "total" => count($listings),
+                "total" => $listingsTotal,
                 "total_value" => round($listingsValue, 2),
             ],
             "transactions" => [
-                "total" => count($transactions),
+                "total" => $txTotal,
                 "pending" => $txPending,
                 "accepted" => $txAccepted,
                 "completed" => $txCompleted,
@@ -298,11 +92,11 @@ class AdminModel
                 "completed_volume" => round($txVolume, 2),
             ],
             "moderation" => [
-                "pending_reports" => 0,
-                "pending_chat_flags" => 0,
+                "pending_reports" => $pendingReports,
+                "pending_chat_flags" => $pendingChatFlags,
             ],
             "inquiries" => [
-                "total" => count($inquiries),
+                "total" => $inquiriesTotal,
             ],
             "categories" => $this->getCategoriesSummary(),
         ];
@@ -310,132 +104,190 @@ class AdminModel
 
     public function getRecentActivity(): array
     {
-        $store = &$this->store();
-        $listings = $this->enrichListings($store["listings"], $store["users"]);
-        $transactions = array_reverse($store["transactions"]);
-        $users = array_reverse($store["users"]);
+        $pdo = $this->db();
+
+        $recentListings = $pdo->query(
+            "SELECT l.listing_id, l.name, l.price, l.category, l.transaction_type, l.created_at,
+                    u.full_name AS seller_name, u.username AS seller_username
+             FROM marketplace_listings l
+             INNER JOIN users u ON u.user_id = l.seller_user_id
+             ORDER BY l.created_at DESC, l.listing_id DESC
+             LIMIT 5"
+        )->fetchAll() ?: [];
+
+        $recentTransactions = $pdo->query(
+            "SELECT transaction_id, listing_name_snapshot, transaction_type, price_snapshot,
+                    buyer_username_snapshot, seller_username_snapshot, status, created_at
+             FROM marketplace_transactions
+             ORDER BY created_at DESC, transaction_id DESC
+             LIMIT 5"
+        )->fetchAll() ?: [];
+
+        $recentUsers = $pdo->query(
+            "SELECT user_id, full_name, email, username, is_admin, created_at
+             FROM users
+             ORDER BY created_at DESC, user_id DESC
+             LIMIT 5"
+        )->fetchAll() ?: [];
 
         return [
-            "listings" => array_slice(array_reverse($listings), 0, 5),
-            "transactions" => array_slice($transactions, 0, 5),
-            "users" => array_slice($users, 0, 5),
+            "listings" => $recentListings,
+            "transactions" => $recentTransactions,
+            "users" => $recentUsers,
         ];
     }
 
     public function listUsers(string $search = "", string $role = "all", int $page = 1, int $perPage = 12): array
     {
-        $store = &$this->store();
-        $items = array_reverse($store["users"]);
+        $pdo = $this->db();
+        $where = [];
+        $params = [];
 
-        $items = array_values(array_filter($items, static function (array $u) use ($search, $role): bool {
-            if ($role === "admin" && empty($u["is_admin"])) {
-                return false;
-            }
-            if ($role === "student" && !empty($u["is_admin"])) {
-                return false;
-            }
-            if ($search !== "") {
-                $q = strtolower($search);
-                $haystack = strtolower($u["full_name"] . " " . $u["email"] . " " . $u["username"]);
-                if (!str_contains($haystack, $q)) {
-                    return false;
-                }
-            }
-            return true;
-        }));
+        if ($search !== "") {
+            $where[] = "(LOWER(full_name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(username) LIKE :q)";
+            $params[":q"] = "%" . strtolower($search) . "%";
+        }
 
+        if ($role === "admin") {
+            $where[] = $this->adminCondition(true);
+        } elseif ($role === "student") {
+            $where[] = $this->adminCondition(false);
+        }
+
+        $whereSql = $where ? " WHERE " . implode(" AND ", $where) : "";
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM users" . $whereSql);
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        [$page, $totalPages, $offset] = $this->paginate($total, $page, $perPage);
+
+        $sql = "SELECT user_id, full_name, email, username, course_year, contact_info, is_admin, created_at
+                FROM users" . $whereSql . "
+                ORDER BY created_at DESC, user_id DESC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        foreach ($params as $key => $value) {
+            $stmt->bindValue($key, $value, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(":limit", $perPage, PDO::PARAM_INT);
+        $stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        $items = $stmt->fetchAll() ?: [];
         foreach ($items as &$item) {
-            unset($item["password_hash"]);
+            $item["is_admin"] = $this->toBool($item["is_admin"] ?? false);
         }
         unset($item);
 
-        return $this->paginateArray($items, $page, $perPage);
+        return [
+            "items" => $items,
+            "total" => $total,
+            "page" => $page,
+            "per_page" => $perPage,
+            "total_pages" => $totalPages,
+        ];
     }
 
     public function getAllUsersBrief(): array
     {
-        $store = &$this->store();
-        return array_map(static fn(array $u): array => [
-            "user_id" => $u["user_id"],
-            "full_name" => $u["full_name"],
-            "username" => $u["username"],
-            "email" => $u["email"],
-        ], $store["users"]);
+        $stmt = $this->db()->query(
+            "SELECT user_id, full_name, username, email
+             FROM users
+             ORDER BY full_name ASC, user_id ASC"
+        );
+        return $stmt->fetchAll() ?: [];
     }
 
     public function userExistsByEmailOrUsername(string $email, string $username, ?int $excludeUserId = null): bool
     {
-        $store = &$this->store();
-        $emailLower = strtolower($email);
-        $usernameLower = strtolower($username);
-
-        foreach ($store["users"] as $u) {
-            if ($excludeUserId !== null && (int) $u["user_id"] === $excludeUserId) {
-                continue;
-            }
-            if (strtolower((string) $u["email"]) === $emailLower || strtolower((string) $u["username"]) === $usernameLower) {
-                return true;
-            }
+        $sql = "SELECT COUNT(*) FROM users WHERE (LOWER(email) = :email OR LOWER(username) = :username)";
+        $params = [
+            ":email" => strtolower($email),
+            ":username" => strtolower($username),
+        ];
+        if ($excludeUserId !== null) {
+            $sql .= " AND user_id <> :exclude_id";
+            $params[":exclude_id"] = $excludeUserId;
         }
-        return false;
+        $stmt = $this->db()->prepare($sql);
+        $stmt->execute($params);
+        return (int) $stmt->fetchColumn() > 0;
     }
 
     public function createUser(array $data): int
     {
-        $store = &$this->store();
-        $id = (int) $store["next_ids"]["user"]++;
+        $pdo = $this->db();
+        $isPgsql = $this->isPgsql();
+        $returning = $isPgsql ? " RETURNING user_id" : "";
 
-        $store["users"][] = [
-            "user_id" => $id,
-            "full_name" => $data["full_name"],
-            "email" => strtolower($data["email"]),
-            "username" => $data["username"],
-            "password_hash" => password_hash($data["password"], PASSWORD_DEFAULT),
-            "course_year" => $data["course_year"],
-            "contact_info" => $data["contact_info"],
-            "is_admin" => !empty($data["is_admin"]),
-            "created_at" => date("Y-m-d H:i:s"),
-        ];
+        $stmt = $pdo->prepare(
+            "INSERT INTO users (full_name, email, username, password, course_year, contact_info, is_admin)
+             VALUES (:full_name, :email, :username, :password, :course_year, :contact_info, :is_admin){$returning}"
+        );
+        $stmt->bindValue(":full_name", $data["full_name"], PDO::PARAM_STR);
+        $stmt->bindValue(":email", strtolower($data["email"]), PDO::PARAM_STR);
+        $stmt->bindValue(":username", $data["username"], PDO::PARAM_STR);
+        $stmt->bindValue(":password", password_hash($data["password"], PASSWORD_DEFAULT), PDO::PARAM_STR);
+        $stmt->bindValue(":course_year", $data["course_year"] !== "" ? $data["course_year"] : null);
+        $stmt->bindValue(":contact_info", $data["contact_info"] !== "" ? $data["contact_info"] : null);
+        if ($isPgsql) {
+            $stmt->bindValue(":is_admin", !empty($data["is_admin"]), PDO::PARAM_BOOL);
+        } else {
+            $stmt->bindValue(":is_admin", !empty($data["is_admin"]) ? 1 : 0, PDO::PARAM_INT);
+        }
+        $stmt->execute();
 
-        return $id;
+        if ($isPgsql) {
+            return (int) $stmt->fetchColumn();
+        }
+        return (int) $pdo->lastInsertId();
     }
 
     public function updateUser(int $userId, array $data): bool
     {
-        $store = &$this->store();
-        foreach ($store["users"] as &$u) {
-            if ((int) $u["user_id"] === $userId) {
-                $u["full_name"] = $data["full_name"];
-                $u["email"] = strtolower($data["email"]);
-                $u["username"] = $data["username"];
-                $u["course_year"] = $data["course_year"];
-                $u["contact_info"] = $data["contact_info"];
-                $u["is_admin"] = !empty($data["is_admin"]);
-                if (!empty($data["password"])) {
-                    $u["password_hash"] = password_hash($data["password"], PASSWORD_DEFAULT);
-                }
-                return true;
-            }
+        $pdo = $this->db();
+        $isPgsql = $this->isPgsql();
+        $fields = [
+            "full_name = :full_name",
+            "email = :email",
+            "username = :username",
+            "course_year = :course_year",
+            "contact_info = :contact_info",
+            "is_admin = :is_admin",
+        ];
+
+        $hasPassword = isset($data["password"]) && $data["password"] !== "";
+        if ($hasPassword) {
+            $fields[] = "password = :password";
         }
-        return false;
+
+        $sql = "UPDATE users SET " . implode(", ", $fields) . " WHERE user_id = :user_id";
+        $stmt = $pdo->prepare($sql);
+        $stmt->bindValue(":full_name", $data["full_name"], PDO::PARAM_STR);
+        $stmt->bindValue(":email", strtolower($data["email"]), PDO::PARAM_STR);
+        $stmt->bindValue(":username", $data["username"], PDO::PARAM_STR);
+        $stmt->bindValue(":course_year", $data["course_year"] !== "" ? $data["course_year"] : null);
+        $stmt->bindValue(":contact_info", $data["contact_info"] !== "" ? $data["contact_info"] : null);
+        if ($isPgsql) {
+            $stmt->bindValue(":is_admin", !empty($data["is_admin"]), PDO::PARAM_BOOL);
+        } else {
+            $stmt->bindValue(":is_admin", !empty($data["is_admin"]) ? 1 : 0, PDO::PARAM_INT);
+        }
+        if ($hasPassword) {
+            $stmt->bindValue(":password", password_hash($data["password"], PASSWORD_DEFAULT), PDO::PARAM_STR);
+        }
+        $stmt->bindValue(":user_id", $userId, PDO::PARAM_INT);
+
+        return $stmt->execute();
     }
 
     public function deleteUser(int $userId): bool
     {
-        $store = &$this->store();
-        $before = count($store["users"]);
-        $store["users"] = array_values(array_filter(
-            $store["users"],
-            static fn(array $u): bool => (int) $u["user_id"] !== $userId
-        ));
-        if (count($store["users"]) === $before) {
-            return false;
-        }
-        $store["listings"] = array_values(array_filter(
-            $store["listings"],
-            static fn(array $l): bool => (int) $l["seller_user_id"] !== $userId
-        ));
-        return true;
+        $stmt = $this->db()->prepare("DELETE FROM users WHERE user_id = :user_id");
+        $stmt->bindValue(":user_id", $userId, PDO::PARAM_INT);
+        return $stmt->execute() && $stmt->rowCount() > 0;
     }
 
     public function listListings(
@@ -445,237 +297,317 @@ class AdminModel
         int $page = 1,
         int $perPage = 12
     ): array {
-        $store = &$this->store();
-        $enriched = array_reverse($this->enrichListings($store["listings"], $store["users"]));
+        $pdo = $this->db();
+        $where = [];
+        $params = [];
 
-        $filtered = array_values(array_filter($enriched, static function (array $item) use ($search, $category, $txType): bool {
-            if ($category !== "all" && $category !== "" && $item["category"] !== $category) {
-                return false;
-            }
-            if ($txType !== "all" && $txType !== "" && $item["transaction_type"] !== $txType) {
-                return false;
-            }
-            if ($search !== "") {
-                $q = strtolower($search);
-                $haystack = strtolower($item["name"] . " " . $item["description"] . " " . $item["seller_name"] . " " . $item["seller_username"]);
-                if (!str_contains($haystack, $q)) {
-                    return false;
-                }
-            }
-            return true;
-        }));
-
-        return $this->paginateArray($filtered, $page, $perPage);
-    }
-
-    public function createListing(array $data): int
-    {
-        $store = &$this->store();
-        $id = (int) $store["next_ids"]["listing"]++;
-
-        $store["listings"][] = [
-            "listing_id" => $id,
-            "seller_user_id" => (int) $data["seller_user_id"],
-            "name" => $data["name"],
-            "price" => (float) $data["price"],
-            "transaction_type" => $data["transaction_type"],
-            "category" => $data["category"],
-            "item_condition" => $data["item_condition"],
-            "description" => $data["description"],
-            "image_path" => $data["image_path"],
-            "created_at" => date("Y-m-d H:i:s"),
-        ];
-
-        return $id;
-    }
-
-    public function updateListing(int $listingId, array $data): bool
-    {
-        $store = &$this->store();
-        foreach ($store["listings"] as &$l) {
-            if ((int) $l["listing_id"] === $listingId) {
-                $l["seller_user_id"] = (int) $data["seller_user_id"];
-                $l["name"] = $data["name"];
-                $l["price"] = (float) $data["price"];
-                $l["transaction_type"] = $data["transaction_type"];
-                $l["category"] = $data["category"];
-                $l["item_condition"] = $data["item_condition"];
-                $l["description"] = $data["description"];
-                $l["image_path"] = $data["image_path"];
-                return true;
-            }
+        if ($search !== "") {
+            $where[] = "(LOWER(l.name) LIKE :q OR LOWER(l.description) LIKE :q OR LOWER(u.full_name) LIKE :q OR LOWER(u.username) LIKE :q)";
+            $params[":q"] = "%" . strtolower($search) . "%";
         }
-        return false;
-    }
-
-    public function deleteListing(int $listingId): bool
-    {
-        $store = &$this->store();
-        $before = count($store["listings"]);
-        $store["listings"] = array_values(array_filter(
-            $store["listings"],
-            static fn(array $l): bool => (int) $l["listing_id"] !== $listingId
-        ));
-        return count($store["listings"]) < $before;
-    }
-
-    public function getCategoriesSummary(): array
-    {
-        $store = &$this->store();
-        $buckets = [];
-        foreach (self::VALID_CATEGORIES as $cat) {
-            $buckets[$cat] = [
-                "category" => $cat,
-                "listing_count" => 0,
-                "total_value" => 0.0,
-                "avg_price" => 0.0,
-            ];
+        if ($category !== "all" && $category !== "") {
+            $where[] = "l.category = :category";
+            $params[":category"] = $category;
+        }
+        if ($txType !== "all" && $txType !== "") {
+            $where[] = "l.transaction_type = :tx_type";
+            $params[":tx_type"] = $txType;
         }
 
-        foreach ($store["listings"] as $l) {
-            $cat = (string) $l["category"];
-            if (!isset($buckets[$cat])) {
-                $buckets[$cat] = [
-                    "category" => $cat,
-                    "listing_count" => 0,
-                    "total_value" => 0.0,
-                    "avg_price" => 0.0,
-                ];
-            }
-            $buckets[$cat]["listing_count"]++;
-            $buckets[$cat]["total_value"] += (float) $l["price"];
+        $whereSql = $where ? " WHERE " . implode(" AND ", $where) : "";
+
+        $countStmt = $pdo->prepare(
+            "SELECT COUNT(*)
+             FROM marketplace_listings l
+             INNER JOIN users u ON u.user_id = l.seller_user_id" . $whereSql
+        );
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        [$page, $totalPages, $offset] = $this->paginate($total, $page, $perPage);
+
+        $sql = "SELECT l.listing_id, l.seller_user_id, l.name, l.price, l.transaction_type,
+                       l.category, l.item_condition, l.description, l.image_path, l.created_at,
+                       u.full_name AS seller_name, u.username AS seller_username
+                FROM marketplace_listings l
+                INNER JOIN users u ON u.user_id = l.seller_user_id" . $whereSql . "
+                ORDER BY l.created_at DESC, l.listing_id DESC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        foreach ($params as $key => $value) {
+            $stmt->bindValue($key, $value, PDO::PARAM_STR);
         }
-
-        foreach ($buckets as &$b) {
-            $b["total_value"] = round($b["total_value"], 2);
-            $b["avg_price"] = $b["listing_count"] > 0 ? round($b["total_value"] / $b["listing_count"], 2) : 0.0;
-        }
-        unset($b);
-
-        return array_values($buckets);
-    }
-
-    public function reassignCategory(string $fromCategory, string $toCategory): int
-    {
-        $store = &$this->store();
-        $count = 0;
-        foreach ($store["listings"] as &$l) {
-            if ($l["category"] === $fromCategory) {
-                $l["category"] = $toCategory;
-                $count++;
-            }
-        }
-        return $count;
-    }
-
-    public function listTransactions(string $search = "", string $status = "all", int $page = 1, int $perPage = 12): array
-    {
-        $store = &$this->store();
-        $items = array_reverse($store["transactions"]);
-
-        $filtered = array_values(array_filter($items, static function (array $tx) use ($search, $status): bool {
-            if ($status !== "all" && $status !== "" && $tx["status"] !== $status) {
-                return false;
-            }
-            if ($search !== "") {
-                $q = strtolower($search);
-                $haystack = strtolower(
-                    $tx["listing_name_snapshot"] . " " .
-                    $tx["buyer_name_snapshot"] . " " .
-                    $tx["buyer_username_snapshot"] . " " .
-                    $tx["seller_name_snapshot"] . " " .
-                    $tx["seller_username_snapshot"]
-                );
-                if (!str_contains($haystack, $q)) {
-                    return false;
-                }
-            }
-            return true;
-        }));
-
-        return $this->paginateArray($filtered, $page, $perPage);
-    }
-
-    public function updateTransactionStatus(int $transactionId, string $status): bool
-    {
-        $store = &$this->store();
-        foreach ($store["transactions"] as &$tx) {
-            if ((int) $tx["transaction_id"] === $transactionId) {
-                $tx["status"] = $status;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public function deleteTransaction(int $transactionId): bool
-    {
-        $store = &$this->store();
-        $before = count($store["transactions"]);
-        $store["transactions"] = array_values(array_filter(
-            $store["transactions"],
-            static fn(array $tx): bool => (int) $tx["transaction_id"] !== $transactionId
-        ));
-        return count($store["transactions"]) < $before;
-    }
-
-    public function listInquiries(string $search = "", int $page = 1, int $perPage = 12): array
-    {
-        $store = &$this->store();
-        $items = array_reverse($store["inquiries"]);
-
-        $filtered = array_values(array_filter($items, static function (array $inq) use ($search): bool {
-            if ($search === "") {
-                return true;
-            }
-            $q = strtolower($search);
-            $haystack = strtolower($inq["name"] . " " . $inq["email"] . " " . $inq["subject"] . " " . $inq["message"]);
-            return str_contains($haystack, $q);
-        }));
-
-        return $this->paginateArray($filtered, $page, $perPage);
-    }
-
-    public function deleteInquiry(int $inquiryId): bool
-    {
-        $store = &$this->store();
-        $before = count($store["inquiries"]);
-        $store["inquiries"] = array_values(array_filter(
-            $store["inquiries"],
-            static fn(array $inq): bool => (int) $inq["inquiry_id"] !== $inquiryId
-        ));
-        return count($store["inquiries"]) < $before;
-    }
-
-    private function enrichListings(array $listings, array $users): array
-    {
-        $usersById = [];
-        foreach ($users as $u) {
-            $usersById[(int) $u["user_id"]] = $u;
-        }
-
-        return array_map(static function (array $l) use ($usersById): array {
-            $seller = $usersById[(int) $l["seller_user_id"]] ?? null;
-            $l["seller_name"] = $seller ? $seller["full_name"] : "Unknown Seller";
-            $l["seller_username"] = $seller ? $seller["username"] : "unknown";
-            return $l;
-        }, $listings);
-    }
-
-    private function paginateArray(array $items, int $page, int $perPage): array
-    {
-        $perPage = max(1, min(50, $perPage));
-        $total = count($items);
-        $totalPages = max(1, (int) ceil($total / $perPage));
-        $page = max(1, min($page, $totalPages));
-        $offset = ($page - 1) * $perPage;
+        $stmt->bindValue(":limit", $perPage, PDO::PARAM_INT);
+        $stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
+        $stmt->execute();
 
         return [
-            "items" => array_slice($items, $offset, $perPage),
+            "items" => $stmt->fetchAll() ?: [],
             "total" => $total,
             "page" => $page,
             "per_page" => $perPage,
             "total_pages" => $totalPages,
         ];
+    }
+
+    public function createListing(array $data): int
+    {
+        $pdo = $this->db();
+        $isPgsql = $this->isPgsql();
+        $returning = $isPgsql ? " RETURNING listing_id" : "";
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO marketplace_listings
+                (seller_user_id, name, price, transaction_type, category, item_condition, description, image_path)
+             VALUES
+                (:seller_user_id, :name, :price, :transaction_type, :category, :item_condition, :description, :image_path){$returning}"
+        );
+        $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
+        $stmt->bindValue(":name", $data["name"], PDO::PARAM_STR);
+        $stmt->bindValue(":price", (float) $data["price"]);
+        $stmt->bindValue(":transaction_type", $data["transaction_type"], PDO::PARAM_STR);
+        $stmt->bindValue(":category", $data["category"], PDO::PARAM_STR);
+        $stmt->bindValue(":item_condition", $data["item_condition"], PDO::PARAM_STR);
+        $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
+        $stmt->bindValue(":image_path", $data["image_path"], PDO::PARAM_STR);
+        $stmt->execute();
+
+        if ($isPgsql) {
+            return (int) $stmt->fetchColumn();
+        }
+        return (int) $pdo->lastInsertId();
+    }
+
+    public function updateListing(int $listingId, array $data): bool
+    {
+        $stmt = $this->db()->prepare(
+            "UPDATE marketplace_listings
+             SET seller_user_id = :seller_user_id,
+                 name = :name,
+                 price = :price,
+                 transaction_type = :transaction_type,
+                 category = :category,
+                 item_condition = :item_condition,
+                 description = :description,
+                 image_path = :image_path
+             WHERE listing_id = :listing_id"
+        );
+        $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
+        $stmt->bindValue(":name", $data["name"], PDO::PARAM_STR);
+        $stmt->bindValue(":price", (float) $data["price"]);
+        $stmt->bindValue(":transaction_type", $data["transaction_type"], PDO::PARAM_STR);
+        $stmt->bindValue(":category", $data["category"], PDO::PARAM_STR);
+        $stmt->bindValue(":item_condition", $data["item_condition"], PDO::PARAM_STR);
+        $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
+        $stmt->bindValue(":image_path", $data["image_path"], PDO::PARAM_STR);
+        $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+
+        return $stmt->execute();
+    }
+
+    public function deleteListing(int $listingId): bool
+    {
+        $stmt = $this->db()->prepare("DELETE FROM marketplace_listings WHERE listing_id = :listing_id");
+        $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+        return $stmt->execute() && $stmt->rowCount() > 0;
+    }
+
+    public function getCategoriesSummary(): array
+    {
+        try {
+            $rows = $this->db()->query(
+                "SELECT category,
+                        COUNT(*) AS listing_count,
+                        COALESCE(AVG(price), 0) AS avg_price,
+                        COALESCE(SUM(price), 0) AS total_value
+                 FROM marketplace_listings
+                 GROUP BY category
+                 ORDER BY listing_count DESC, category ASC"
+            )->fetchAll() ?: [];
+
+            $byCategory = [];
+            foreach ($rows as $row) {
+                $byCategory[$row["category"]] = [
+                    "category" => $row["category"],
+                    "listing_count" => (int) $row["listing_count"],
+                    "avg_price" => round((float) $row["avg_price"], 2),
+                    "total_value" => round((float) $row["total_value"], 2),
+                ];
+            }
+
+            foreach (self::VALID_CATEGORIES as $defaultCategory) {
+                if (!isset($byCategory[$defaultCategory])) {
+                    $byCategory[$defaultCategory] = [
+                        "category" => $defaultCategory,
+                        "listing_count" => 0,
+                        "avg_price" => 0.0,
+                        "total_value" => 0.0,
+                    ];
+                }
+            }
+
+            return array_values($byCategory);
+        } catch (Throwable $e) {
+            error_log("Admin categories summary error: " . $e->getMessage());
+            return [];
+        }
+    }
+
+    public function reassignCategory(string $fromCategory, string $toCategory): int
+    {
+        $stmt = $this->db()->prepare(
+            "UPDATE marketplace_listings SET category = :to_cat WHERE category = :from_cat"
+        );
+        $stmt->execute([
+            ":to_cat" => $toCategory,
+            ":from_cat" => $fromCategory,
+        ]);
+        return $stmt->rowCount();
+    }
+
+    public function listTransactions(string $search = "", string $status = "all", int $page = 1, int $perPage = 12): array
+    {
+        $pdo = $this->db();
+        $where = [];
+        $params = [];
+
+        if ($search !== "") {
+            $where[] = "(LOWER(listing_name_snapshot) LIKE :q OR LOWER(buyer_name_snapshot) LIKE :q OR LOWER(buyer_username_snapshot) LIKE :q OR LOWER(seller_name_snapshot) LIKE :q OR LOWER(seller_username_snapshot) LIKE :q)";
+            $params[":q"] = "%" . strtolower($search) . "%";
+        }
+        if ($status !== "all" && $status !== "") {
+            $where[] = "status = :status";
+            $params[":status"] = $status;
+        }
+
+        $whereSql = $where ? " WHERE " . implode(" AND ", $where) : "";
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM marketplace_transactions" . $whereSql);
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        [$page, $totalPages, $offset] = $this->paginate($total, $page, $perPage);
+
+        $sql = "SELECT transaction_id, listing_id, listing_name_snapshot, listing_image_snapshot,
+                       transaction_type, price_snapshot, buyer_user_id, buyer_name_snapshot,
+                       buyer_username_snapshot, seller_user_id, seller_name_snapshot,
+                       seller_username_snapshot, status, created_at, accepted_at, completed_at
+                FROM marketplace_transactions" . $whereSql . "
+                ORDER BY created_at DESC, transaction_id DESC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        foreach ($params as $key => $value) {
+            $stmt->bindValue($key, $value, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(":limit", $perPage, PDO::PARAM_INT);
+        $stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return [
+            "items" => $stmt->fetchAll() ?: [],
+            "total" => $total,
+            "page" => $page,
+            "per_page" => $perPage,
+            "total_pages" => $totalPages,
+        ];
+    }
+
+    public function updateTransactionStatus(int $transactionId, string $status): bool
+    {
+        $pdo = $this->db();
+        $acceptedSql = $status === "accepted" ? ", accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP)" : "";
+        $completedSql = $status === "completed" ? ", completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)" : "";
+
+        $stmt = $pdo->prepare(
+            "UPDATE marketplace_transactions
+             SET status = :status{$acceptedSql}{$completedSql},
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE transaction_id = :transaction_id"
+        );
+        $stmt->bindValue(":status", $status, PDO::PARAM_STR);
+        $stmt->bindValue(":transaction_id", $transactionId, PDO::PARAM_INT);
+        return $stmt->execute() && $stmt->rowCount() > 0;
+    }
+
+    public function deleteTransaction(int $transactionId): bool
+    {
+        $stmt = $this->db()->prepare("DELETE FROM marketplace_transactions WHERE transaction_id = :transaction_id");
+        $stmt->bindValue(":transaction_id", $transactionId, PDO::PARAM_INT);
+        return $stmt->execute() && $stmt->rowCount() > 0;
+    }
+
+    public function listInquiries(string $search = "", int $page = 1, int $perPage = 12): array
+    {
+        $pdo = $this->db();
+        $whereSql = "";
+        $params = [];
+
+        if ($search !== "") {
+            $whereSql = " WHERE (LOWER(name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(subject) LIKE :q OR LOWER(message) LIKE :q)";
+            $params[":q"] = "%" . strtolower($search) . "%";
+        }
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM inquiries" . $whereSql);
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        [$page, $totalPages, $offset] = $this->paginate($total, $page, $perPage);
+
+        $sql = "SELECT inquiry_id, name, email, subject, message, submitted_at
+                FROM inquiries" . $whereSql . "
+                ORDER BY submitted_at DESC, inquiry_id DESC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        foreach ($params as $key => $value) {
+            $stmt->bindValue($key, $value, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(":limit", $perPage, PDO::PARAM_INT);
+        $stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return [
+            "items" => $stmt->fetchAll() ?: [],
+            "total" => $total,
+            "page" => $page,
+            "per_page" => $perPage,
+            "total_pages" => $totalPages,
+        ];
+    }
+
+    public function deleteInquiry(int $inquiryId): bool
+    {
+        $stmt = $this->db()->prepare("DELETE FROM inquiries WHERE inquiry_id = :inquiry_id");
+        $stmt->bindValue(":inquiry_id", $inquiryId, PDO::PARAM_INT);
+        return $stmt->execute() && $stmt->rowCount() > 0;
+    }
+
+    private function scalar(string $sql): mixed
+    {
+        try {
+            return $this->db()->query($sql)->fetchColumn();
+        } catch (Throwable $e) {
+            error_log("Admin scalar query failed ({$sql}): " . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function paginate(int $total, int $page, int $perPage): array
+    {
+        $perPage = max(1, min(50, $perPage));
+        $totalPages = max(1, (int) ceil($total / $perPage));
+        $page = max(1, min($page, $totalPages));
+        $offset = ($page - 1) * $perPage;
+        return [$page, $totalPages, $offset];
+    }
+
+    private function toBool(mixed $value): bool
+    {
+        return $value === true || $value === 1 || $value === "1" || $value === "t" || $value === "true";
     }
 }
