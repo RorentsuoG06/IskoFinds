@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Core\Controller;
+use App\Core\Database;
 use App\Core\Session;
 use App\Models\AdminModel;
 use Throwable;
@@ -12,13 +13,11 @@ class AdminController extends Controller
 {
     public function index(): void
     {
-        Session::start();
-
-        if (!isset($_SESSION["user_id"])) {
+        if (!Session::isAuthenticated()) {
             $this->redirect("admin-login.php");
         }
 
-        if (!$this->isAdminSession()) {
+        if (!Session::isAdmin()) {
             http_response_code(403);
             $this->view("admin/forbidden", [
                 "pageTitle" => "Access Denied | IskoFinds Admin",
@@ -49,9 +48,7 @@ class AdminController extends Controller
 
     public function login(): void
     {
-        Session::start();
-
-        if (isset($_SESSION["user_id"]) && $this->isAdminSession()) {
+        if (Session::isAuthenticated() && Session::isAdmin()) {
             $this->redirect("admin.php");
         }
 
@@ -84,7 +81,7 @@ class AdminController extends Controller
             "csrfToken" => Session::csrfToken(),
             "message" => $message,
             "messageType" => $messageType,
-            "isSignedInNonAdmin" => isset($_SESSION["user_id"]) && !$this->isAdminSession(),
+            "isSignedInNonAdmin" => Session::isAuthenticated() && !Session::isAdmin(),
             "currentUserName" => (string) ($_SESSION["full_name"] ?? ""),
         ], false);
     }
@@ -99,36 +96,60 @@ class AdminController extends Controller
             $this->redirect("admin-login.php?status=csrf");
         }
 
-        $identifier = trim((string) ($_POST["identifier"] ?? ""));
+        $identifier = strtolower(trim((string) ($_POST["identifier"] ?? "")));
         $password = (string) ($_POST["password"] ?? "");
 
         if ($identifier === "" || $password === "") {
             $this->redirect("admin-login.php?status=empty");
         }
 
-        $model = new AdminModel();
-        $result = $model->authenticateAdmin($identifier, $password);
+        try {
+            $pdo = Database::getInstance()->getConnection();
+            $stmt = $pdo->prepare(
+                "SELECT user_id, full_name, email, username, password, is_admin
+                 FROM users
+                 WHERE LOWER(email) = :email OR LOWER(username) = :username
+                 LIMIT 1"
+            );
+            $stmt->execute([
+                ":email" => $identifier,
+                ":username" => $identifier,
+            ]);
+            $user = $stmt->fetch();
 
-        if (empty($result["ok"])) {
-            $reason = $result["reason"] ?? "invalid";
-            $this->redirect("admin-login.php?status=" . $reason);
+            if (!$user || !password_verify($password, (string) $user["password"])) {
+                $this->redirect("admin-login.php?status=invalid");
+            }
+
+            $isAdminVal = $user["is_admin"] ?? 0;
+            $isAdmin = $isAdminVal === true || $isAdminVal === 1 || $isAdminVal === "1" || $isAdminVal === "t" || $isAdminVal === "true";
+
+            if (!$isAdmin) {
+                $this->redirect("admin-login.php?status=forbidden");
+            }
+
+            session_regenerate_id(true);
+            $_SESSION["user_id"] = (int) $user["user_id"];
+            $_SESSION["full_name"] = (string) $user["full_name"];
+            $_SESSION["username"] = (string) $user["username"];
+            $_SESSION["_admin_cache_uid"] = (int) $user["user_id"];
+            $_SESSION["_admin_cache_val"] = true;
+            $_SESSION["_admin_cache_at"] = time();
+
+            $this->redirect("admin.php");
+        } catch (Throwable $e) {
+            error_log("Admin login error: " . $e->getMessage());
+            $this->redirect("admin-login.php?status=failed");
         }
-
-        $user = $result["user"];
-        session_regenerate_id(true);
-        $_SESSION["user_id"] = (int) $user["user_id"];
-        $_SESSION["full_name"] = (string) $user["full_name"];
-        $_SESSION["username"] = (string) $user["username"];
-        $_SESSION["is_admin"] = true;
-        $_SESSION["_admin_cache_uid"] = (int) $user["user_id"];
-        $_SESSION["_admin_cache_val"] = true;
-        $_SESSION["_admin_cache_at"] = time();
-
-        $this->redirect("admin.php");
     }
 
     public function logout(): void
     {
+        if (isset($_COOKIE["pupmarket_remember"]) && function_exists("rememberDatabaseConnection")) {
+            $connection = rememberDatabaseConnection();
+            forgetRememberedLogin($connection);
+        }
+
         Session::start();
         $_SESSION = [];
 
@@ -147,17 +168,5 @@ class AdminController extends Controller
 
         session_destroy();
         $this->redirect("admin-login.php?logout=1");
-    }
-
-    private function isAdminSession(): bool
-    {
-        if (!empty($_SESSION["is_admin"])) {
-            return true;
-        }
-        try {
-            return Session::isAdmin();
-        } catch (Throwable $e) {
-            return false;
-        }
     }
 }
