@@ -3351,3 +3351,217 @@ nc-chat-ui-app-provider {
         display: none !important;
     }
 }
+
+
+/* ===========================
+   Admin Control Panel
+   =========================== */
+.admin-login-body {
+    min-height: 100vh;
+    background: linear-gradient(135deg, #4b0000 0%, var(--pup-maroon) 55%, #2b0000 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+}
+
+.admin-login-shell {
+    width: 100%;
+    max-width: 440px;
+}
+
+.admin-login-card {
+    background: var(--surface);
+    border-radius: 18px;
+    padding: 2.25rem 2rem;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+}
+
+.admin-login-badge {
+    width: 56px;
+    height: 56px;
+    border-radius: 14px;
+    background: rgba(128, 0, 0, 0.1);
+    color: var(--pup-maroon);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.6rem;
+}
+
+.admin-panel-body {
+    background: var(--canvas);
+    min-height: 100vh;
+    display: block;
+}
+
+.admin-shell {
+    display: flex;
+    min-height: 100vh;
+}
+
+.admin-sidebar {
+    width: 260px;
+    flex-shrink: 0;
+    background: linear-gradient(180deg, var(--pup-maroon-dark) 0%, #3d0000 100%);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    padding: 1.25rem 1rem;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    z-index: 1030;
+}
+
+.admin-sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.25rem 0.5rem 1.25rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    margin-bottom: 1rem;
+}
+
+.admin-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    flex-grow: 1;
+    overflow-y: auto;
+}
+
+.admin-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    text-align: left;
+    padding: 0.65rem 0.85rem;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.84);
+    font-weight: 500;
+    font-size: 0.92rem;
+    text-decoration: none;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.admin-nav-link:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+}
+
+.admin-nav-link.active {
+    background: var(--pup-gold);
+    color: #2b0000;
+    font-weight: 700;
+}
+
+.admin-sidebar-footer {
+    padding-top: 1rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.admin-main {
+    flex-grow: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.admin-topbar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    padding: 0.9rem 1.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    position: sticky;
+    top: 0;
+    z-index: 1020;
+}
+
+.admin-content {
+    padding: 1.5rem;
+    flex-grow: 1;
+}
+
+.admin-stat-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 1.15rem;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    box-shadow: var(--shadow-sm);
+    height: 100%;
+}
+
+.admin-stat-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    flex-shrink: 0;
+}
+
+.admin-stat-label {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.admin-stat-value {
+    font-size: 1.65rem;
+    font-weight: 800;
+    line-height: 1.15;
+    color: var(--ink);
+}
+
+.admin-stat-sub {
+    font-size: 0.78rem;
+    color: var(--muted);
+}
+
+.admin-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+}
+
+.admin-card-header {
+    padding: 0.95rem 1.25rem;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.admin-card-footer {
+    padding: 0.85rem 1.25rem;
+    border-top: 1px solid var(--line);
+    background: #fcfbfa;
+}
+
+@media (max-width: 991.98px) {
+    .admin-sidebar {
+        position: fixed;
+        left: -270px;
+        transition: left 0.2s ease;
+    }
+
+    .admin-sidebar.open {
+        left: 0;
+    }
+}
