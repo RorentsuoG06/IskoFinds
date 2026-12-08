@@ -7,7 +7,7 @@
     <link rel="icon" type="image/png" href="images/iskofinds-logo.png">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-    <link rel="stylesheet" href="assets/css/custom.css?v=22">
+    <link rel="stylesheet" href="assets/css/custom.css?v=27">
 </head>
 <body class="admin-panel-body">
 
@@ -454,14 +454,23 @@
                         </div>
                     </div>
                     <div class="row g-2 mb-3">
-                        <div class="col-sm-6">
-                            <label class="form-label small fw-semibold" for="userFormCourse">Course / Year</label>
-                            <input type="text" class="form-control" id="userFormCourse" maxlength="100" placeholder="e.g. BSIT 3-1">
+                        <div class="col-sm-7">
+                            <label class="form-label small fw-semibold" for="userFormCourse">Course / Program</label>
+                            <input type="text" class="form-control" id="userFormCourse" maxlength="80" placeholder="e.g. BSIT">
                         </div>
-                        <div class="col-sm-6">
-                            <label class="form-label small fw-semibold" for="userFormContact">Contact Info</label>
-                            <input type="text" class="form-control" id="userFormContact" maxlength="100">
+                        <div class="col-sm-5">
+                            <label class="form-label small fw-semibold" for="userFormYearLevel">Year Level</label>
+                            <select class="form-select" id="userFormYearLevel">
+                                <option value="">Select year</option>
+                                <?php foreach ($yearLevels ?? [] as $yl): ?>
+                                    <option value="<?= htmlspecialchars($yl) ?>"><?= htmlspecialchars($yl) ?></option>
+                                <?php endforeach; ?>
+                            </select>
                         </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold" for="userFormContact">Contact Info</label>
+                        <input type="text" class="form-control" id="userFormContact" maxlength="100">
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold" for="userFormPassword">Password <span class="text-muted fw-normal" id="userPasswordHint">(min. 6 chars)</span></label>
@@ -557,6 +566,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="assets/js/admin.js?v=1"></script>
+<script src="assets/js/admin.js?v=2"></script>
 </body>
 </html>

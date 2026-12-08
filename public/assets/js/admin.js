@@ -237,7 +237,7 @@
                             <div>${escapeHtml(u.email)}</div>
                             <small class="text-muted">@${escapeHtml(u.username)}</small>
                         </td>
-                        <td>${escapeHtml(u.course_year || "—")}</td>
+                        <td>${escapeHtml(u.course_year || [u.course, u.year_level].filter(Boolean).join(" · ") || "—")}</td>
                         <td>
                             ${u.is_admin
                                 ? `<span class="badge text-bg-warning text-dark">Admin</span>`
@@ -279,7 +279,7 @@
             if (!items.length) {
                 tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">No transactions found.</td></tr>`;
             } else {
-                const statuses = ["pending", "accepted", "completed", "cancelled"];
+                const statuses = ["pending", "accepted", "declined", "completed", "cancelled"];
                 tbody.innerHTML = items.map((tx) => `
                     <tr>
                         <td class="text-muted">#${tx.transaction_id}</td>
@@ -387,6 +387,21 @@
         loadInquiries();
     });
 
+    function setUserYearLevelValue(value) {
+        const select = document.getElementById("userFormYearLevel");
+        if (!select) return;
+        select.querySelectorAll("option[data-custom-year-level]").forEach((opt) => opt.remove());
+        const normalized = String(value || "").trim();
+        if (normalized && !Array.from(select.options).some((opt) => opt.value === normalized)) {
+            const customOpt = document.createElement("option");
+            customOpt.value = normalized;
+            customOpt.textContent = normalized;
+            customOpt.dataset.customYearLevel = "1";
+            select.appendChild(customOpt);
+        }
+        select.value = normalized;
+    }
+
     // User Modal & CRUD
     document.getElementById("addUserBtn")?.addEventListener("click", () => {
         document.getElementById("adminUserModalTitle").textContent = "Add User Account";
@@ -395,6 +410,7 @@
         document.getElementById("userFormEmail").value = "";
         document.getElementById("userFormUsername").value = "";
         document.getElementById("userFormCourse").value = "";
+        setUserYearLevelValue("");
         document.getElementById("userFormContact").value = "";
         document.getElementById("userFormPassword").value = "";
         document.getElementById("userFormPassword").required = true;
@@ -414,7 +430,8 @@
             document.getElementById("userFormFullName").value = user.full_name || "";
             document.getElementById("userFormEmail").value = user.email || "";
             document.getElementById("userFormUsername").value = user.username || "";
-            document.getElementById("userFormCourse").value = user.course_year || "";
+            document.getElementById("userFormCourse").value = user.course || "";
+            setUserYearLevelValue(user.year_level || "");
             document.getElementById("userFormContact").value = user.contact_info || "";
             document.getElementById("userFormPassword").value = "";
             document.getElementById("userFormPassword").required = false;
@@ -449,7 +466,8 @@
             full_name: document.getElementById("userFormFullName").value.trim(),
             email: document.getElementById("userFormEmail").value.trim(),
             username: document.getElementById("userFormUsername").value.trim(),
-            course_year: document.getElementById("userFormCourse").value.trim(),
+            course: document.getElementById("userFormCourse").value.trim(),
+            year_level: document.getElementById("userFormYearLevel").value.trim(),
             contact_info: document.getElementById("userFormContact").value.trim(),
             password: document.getElementById("userFormPassword").value,
             is_admin: document.getElementById("userFormIsAdmin").checked,

@@ -5,6 +5,7 @@ namespace App\Models;
 
 use App\Core\Database;
 use App\Core\Model;
+use InvalidArgumentException;
 use PDO;
 use Throwable;
 
@@ -35,8 +36,24 @@ class AdminModel extends Model
     public const VALID_TRANSACTION_STATUSES = [
         "pending",
         "accepted",
+        "declined",
         "completed",
         "cancelled",
+    ];
+
+    public const VALID_YEAR_LEVELS = [
+        "1st Year",
+        "2nd Year",
+        "3rd Year",
+        "4th Year",
+        "5th Year",
+        "Graduate",
+    ];
+
+    private const LOOKUP_TABLES = [
+        "listing_categories" => "category_id",
+        "listing_conditions" => "condition_id",
+        "transaction_types" => "transaction_type_id",
     ];
 
     private function isPgsql(): bool
@@ -63,6 +80,7 @@ class AdminModel extends Model
         $txTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions");
         $txPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'pending'");
         $txAccepted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'accepted'");
+        $txDeclined = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'declined'");
         $txCompleted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'completed'");
         $txCancelled = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'cancelled'");
         $txVolume = (float) $this->scalar(
@@ -87,6 +105,7 @@ class AdminModel extends Model
                 "total" => $txTotal,
                 "pending" => $txPending,
                 "accepted" => $txAccepted,
+                "declined" => $txDeclined,
                 "completed" => $txCompleted,
                 "cancelled" => $txCancelled,
                 "completed_volume" => round($txVolume, 2),
@@ -107,10 +126,13 @@ class AdminModel extends Model
         $pdo = $this->db();
 
         $recentListings = $pdo->query(
-            "SELECT l.listing_id, l.name, l.price, l.category, l.transaction_type, l.created_at,
+            "SELECT l.listing_id, l.name, l.price,
+                    c.name AS category, tt.name AS transaction_type, l.created_at,
                     u.full_name AS seller_name, u.username AS seller_username
              FROM marketplace_listings l
              INNER JOIN users u ON u.user_id = l.seller_user_id
+             INNER JOIN listing_categories c ON c.category_id = l.category_id
+             INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id
              ORDER BY l.created_at DESC, l.listing_id DESC
              LIMIT 5"
         )->fetchAll() ?: [];
@@ -162,7 +184,7 @@ class AdminModel extends Model
 
         [$page, $totalPages, $offset] = $this->paginate($total, $page, $perPage);
 
-        $sql = "SELECT user_id, full_name, email, username, course_year, contact_info, is_admin, created_at
+        $sql = "SELECT user_id, full_name, email, username, course, year_level, contact_info, is_admin, created_at
                 FROM users" . $whereSql . "
                 ORDER BY created_at DESC, user_id DESC
                 LIMIT :limit OFFSET :offset";
@@ -178,6 +200,9 @@ class AdminModel extends Model
         $items = $stmt->fetchAll() ?: [];
         foreach ($items as &$item) {
             $item["is_admin"] = $this->toBool($item["is_admin"] ?? false);
+            $item["course"] = (string) ($item["course"] ?? "");
+            $item["year_level"] = (string) ($item["year_level"] ?? "");
+            $item["course_year"] = $this->formatCourseYear($item["course"], $item["year_level"]);
         }
         unset($item);
 
@@ -221,17 +246,19 @@ class AdminModel extends Model
         $pdo = $this->db();
         $isPgsql = $this->isPgsql();
         $returning = $isPgsql ? " RETURNING user_id" : "";
+        [$course, $yearLevel] = $this->extractCourseAndYearLevel($data);
 
         $stmt = $pdo->prepare(
-            "INSERT INTO users (full_name, email, username, password, course_year, contact_info, is_admin)
-             VALUES (:full_name, :email, :username, :password, :course_year, :contact_info, :is_admin){$returning}"
+            "INSERT INTO users (full_name, email, username, password, course, year_level, contact_info, is_admin)
+             VALUES (:full_name, :email, :username, :password, :course, :year_level, :contact_info, :is_admin){$returning}"
         );
         $stmt->bindValue(":full_name", $data["full_name"], PDO::PARAM_STR);
         $stmt->bindValue(":email", strtolower($data["email"]), PDO::PARAM_STR);
         $stmt->bindValue(":username", $data["username"], PDO::PARAM_STR);
         $stmt->bindValue(":password", password_hash($data["password"], PASSWORD_DEFAULT), PDO::PARAM_STR);
-        $stmt->bindValue(":course_year", $data["course_year"] !== "" ? $data["course_year"] : null);
-        $stmt->bindValue(":contact_info", $data["contact_info"] !== "" ? $data["contact_info"] : null);
+        $stmt->bindValue(":course", $course);
+        $stmt->bindValue(":year_level", $yearLevel);
+        $stmt->bindValue(":contact_info", ($data["contact_info"] ?? "") !== "" ? $data["contact_info"] : null);
         if ($isPgsql) {
             $stmt->bindValue(":is_admin", !empty($data["is_admin"]), PDO::PARAM_BOOL);
         } else {
@@ -249,11 +276,13 @@ class AdminModel extends Model
     {
         $pdo = $this->db();
         $isPgsql = $this->isPgsql();
+        [$course, $yearLevel] = $this->extractCourseAndYearLevel($data);
         $fields = [
             "full_name = :full_name",
             "email = :email",
             "username = :username",
-            "course_year = :course_year",
+            "course = :course",
+            "year_level = :year_level",
             "contact_info = :contact_info",
             "is_admin = :is_admin",
         ];
@@ -268,8 +297,9 @@ class AdminModel extends Model
         $stmt->bindValue(":full_name", $data["full_name"], PDO::PARAM_STR);
         $stmt->bindValue(":email", strtolower($data["email"]), PDO::PARAM_STR);
         $stmt->bindValue(":username", $data["username"], PDO::PARAM_STR);
-        $stmt->bindValue(":course_year", $data["course_year"] !== "" ? $data["course_year"] : null);
-        $stmt->bindValue(":contact_info", $data["contact_info"] !== "" ? $data["contact_info"] : null);
+        $stmt->bindValue(":course", $course);
+        $stmt->bindValue(":year_level", $yearLevel);
+        $stmt->bindValue(":contact_info", ($data["contact_info"] ?? "") !== "" ? $data["contact_info"] : null);
         if ($isPgsql) {
             $stmt->bindValue(":is_admin", !empty($data["is_admin"]), PDO::PARAM_BOOL);
         } else {
@@ -306,31 +336,41 @@ class AdminModel extends Model
             $params[":q"] = "%" . strtolower($search) . "%";
         }
         if ($category !== "all" && $category !== "") {
-            $where[] = "l.category = :category";
+            $where[] = "c.name = :category";
             $params[":category"] = $category;
         }
         if ($txType !== "all" && $txType !== "") {
-            $where[] = "l.transaction_type = :tx_type";
+            $where[] = "tt.name = :tx_type";
             $params[":tx_type"] = $txType;
         }
 
         $whereSql = $where ? " WHERE " . implode(" AND ", $where) : "";
+        $fromSql = " FROM marketplace_listings l
+                     INNER JOIN users u ON u.user_id = l.seller_user_id
+                     INNER JOIN listing_categories c ON c.category_id = l.category_id
+                     INNER JOIN listing_conditions cond ON cond.condition_id = l.condition_id
+                     INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id";
 
-        $countStmt = $pdo->prepare(
-            "SELECT COUNT(*)
-             FROM marketplace_listings l
-             INNER JOIN users u ON u.user_id = l.seller_user_id" . $whereSql
-        );
+        $countStmt = $pdo->prepare("SELECT COUNT(*)" . $fromSql . $whereSql);
         $countStmt->execute($params);
         $total = (int) $countStmt->fetchColumn();
 
         [$page, $totalPages, $offset] = $this->paginate($total, $page, $perPage);
 
-        $sql = "SELECT l.listing_id, l.seller_user_id, l.name, l.price, l.transaction_type,
-                       l.category, l.item_condition, l.description, l.image_path, l.created_at,
-                       u.full_name AS seller_name, u.username AS seller_username
-                FROM marketplace_listings l
-                INNER JOIN users u ON u.user_id = l.seller_user_id" . $whereSql . "
+        $sql = "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
+                       tt.name AS transaction_type, c.name AS category,
+                       cond.name AS item_condition, l.description,
+                       COALESCE(
+                           (SELECT i.image_path
+                            FROM marketplace_listing_images i
+                            WHERE i.listing_id = l.listing_id
+                            ORDER BY i.sort_order ASC, i.image_id ASC
+                            LIMIT 1),
+                           'images/no-image.jpg'
+                       ) AS image_path,
+                       l.created_at,
+                       u.full_name AS seller_name, u.username AS seller_username"
+            . $fromSql . $whereSql . "
                 ORDER BY l.created_at DESC, l.listing_id DESC
                 LIMIT :limit OFFSET :offset";
 
@@ -357,53 +397,128 @@ class AdminModel extends Model
         $isPgsql = $this->isPgsql();
         $returning = $isPgsql ? " RETURNING listing_id" : "";
 
-        $stmt = $pdo->prepare(
-            "INSERT INTO marketplace_listings
-                (seller_user_id, name, price, transaction_type, category, item_condition, description, image_path)
-             VALUES
-                (:seller_user_id, :name, :price, :transaction_type, :category, :item_condition, :description, :image_path){$returning}"
-        );
-        $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
-        $stmt->bindValue(":name", $data["name"], PDO::PARAM_STR);
-        $stmt->bindValue(":price", (float) $data["price"]);
-        $stmt->bindValue(":transaction_type", $data["transaction_type"], PDO::PARAM_STR);
-        $stmt->bindValue(":category", $data["category"], PDO::PARAM_STR);
-        $stmt->bindValue(":item_condition", $data["item_condition"], PDO::PARAM_STR);
-        $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
-        $stmt->bindValue(":image_path", $data["image_path"], PDO::PARAM_STR);
-        $stmt->execute();
-
-        if ($isPgsql) {
-            return (int) $stmt->fetchColumn();
+        $categoryId = $this->resolveLookupId("listing_categories", "category_id", (string) $data["category"]);
+        $conditionId = $this->resolveLookupId("listing_conditions", "condition_id", (string) $data["item_condition"]);
+        $txTypeId = $this->resolveLookupId("transaction_types", "transaction_type_id", (string) $data["transaction_type"]);
+        if ($categoryId === null || $conditionId === null || $txTypeId === null) {
+            throw new InvalidArgumentException("Invalid category, condition, or transaction type.");
         }
-        return (int) $pdo->lastInsertId();
+
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare(
+                "INSERT INTO marketplace_listings
+                    (seller_user_id, name, price, transaction_type_id, category_id, condition_id, description)
+                 VALUES
+                    (:seller_user_id, :name, :price, :transaction_type_id, :category_id, :condition_id, :description){$returning}"
+            );
+            $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
+            $stmt->bindValue(":name", $data["name"], PDO::PARAM_STR);
+            $stmt->bindValue(":price", (float) $data["price"]);
+            $stmt->bindValue(":transaction_type_id", $txTypeId, PDO::PARAM_INT);
+            $stmt->bindValue(":category_id", $categoryId, PDO::PARAM_INT);
+            $stmt->bindValue(":condition_id", $conditionId, PDO::PARAM_INT);
+            $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
+            $stmt->execute();
+
+            $listingId = $isPgsql ? (int) $stmt->fetchColumn() : (int) $pdo->lastInsertId();
+
+            $imagePath = trim((string) ($data["image_path"] ?? ""));
+            if ($listingId > 0 && $imagePath !== "") {
+                $imgStmt = $pdo->prepare(
+                    "INSERT INTO marketplace_listing_images (listing_id, image_path, sort_order)
+                     VALUES (:listing_id, :image_path, 0)"
+                );
+                $imgStmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+                $imgStmt->bindValue(":image_path", $imagePath, PDO::PARAM_STR);
+                $imgStmt->execute();
+            }
+
+            $pdo->commit();
+            return $listingId;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     public function updateListing(int $listingId, array $data): bool
     {
-        $stmt = $this->db()->prepare(
-            "UPDATE marketplace_listings
-             SET seller_user_id = :seller_user_id,
-                 name = :name,
-                 price = :price,
-                 transaction_type = :transaction_type,
-                 category = :category,
-                 item_condition = :item_condition,
-                 description = :description,
-                 image_path = :image_path
-             WHERE listing_id = :listing_id"
-        );
-        $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
-        $stmt->bindValue(":name", $data["name"], PDO::PARAM_STR);
-        $stmt->bindValue(":price", (float) $data["price"]);
-        $stmt->bindValue(":transaction_type", $data["transaction_type"], PDO::PARAM_STR);
-        $stmt->bindValue(":category", $data["category"], PDO::PARAM_STR);
-        $stmt->bindValue(":item_condition", $data["item_condition"], PDO::PARAM_STR);
-        $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
-        $stmt->bindValue(":image_path", $data["image_path"], PDO::PARAM_STR);
-        $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+        $pdo = $this->db();
 
-        return $stmt->execute();
+        $categoryId = $this->resolveLookupId("listing_categories", "category_id", (string) $data["category"]);
+        $conditionId = $this->resolveLookupId("listing_conditions", "condition_id", (string) $data["item_condition"]);
+        $txTypeId = $this->resolveLookupId("transaction_types", "transaction_type_id", (string) $data["transaction_type"]);
+        if ($categoryId === null || $conditionId === null || $txTypeId === null) {
+            throw new InvalidArgumentException("Invalid category, condition, or transaction type.");
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare(
+                "UPDATE marketplace_listings
+                 SET seller_user_id = :seller_user_id,
+                     name = :name,
+                     price = :price,
+                     transaction_type_id = :transaction_type_id,
+                     category_id = :category_id,
+                     condition_id = :condition_id,
+                     description = :description
+                 WHERE listing_id = :listing_id"
+            );
+            $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
+            $stmt->bindValue(":name", $data["name"], PDO::PARAM_STR);
+            $stmt->bindValue(":price", (float) $data["price"]);
+            $stmt->bindValue(":transaction_type_id", $txTypeId, PDO::PARAM_INT);
+            $stmt->bindValue(":category_id", $categoryId, PDO::PARAM_INT);
+            $stmt->bindValue(":condition_id", $conditionId, PDO::PARAM_INT);
+            $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
+            $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+            $ok = $stmt->execute();
+
+            $imagePath = trim((string) ($data["image_path"] ?? ""));
+            if ($ok && $imagePath !== "") {
+                $findImg = $pdo->prepare(
+                    "SELECT image_id
+                     FROM marketplace_listing_images
+                     WHERE listing_id = :listing_id
+                     ORDER BY sort_order ASC, image_id ASC
+                     LIMIT 1"
+                );
+                $findImg->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+                $findImg->execute();
+                $primaryImageId = $findImg->fetchColumn();
+
+                if ($primaryImageId !== false && $primaryImageId !== null) {
+                    $updImg = $pdo->prepare(
+                        "UPDATE marketplace_listing_images
+                         SET image_path = :image_path
+                         WHERE image_id = :image_id"
+                    );
+                    $updImg->bindValue(":image_path", $imagePath, PDO::PARAM_STR);
+                    $updImg->bindValue(":image_id", (int) $primaryImageId, PDO::PARAM_INT);
+                    $updImg->execute();
+                } else {
+                    $insImg = $pdo->prepare(
+                        "INSERT INTO marketplace_listing_images (listing_id, image_path, sort_order)
+                         VALUES (:listing_id, :image_path, 0)"
+                    );
+                    $insImg->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+                    $insImg->bindValue(":image_path", $imagePath, PDO::PARAM_STR);
+                    $insImg->execute();
+                }
+            }
+
+            $pdo->commit();
+            return $ok;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     public function deleteListing(int $listingId): bool
@@ -417,13 +532,14 @@ class AdminModel extends Model
     {
         try {
             $rows = $this->db()->query(
-                "SELECT category,
-                        COUNT(*) AS listing_count,
-                        COALESCE(AVG(price), 0) AS avg_price,
-                        COALESCE(SUM(price), 0) AS total_value
-                 FROM marketplace_listings
-                 GROUP BY category
-                 ORDER BY listing_count DESC, category ASC"
+                "SELECT c.name AS category,
+                        COUNT(l.listing_id) AS listing_count,
+                        COALESCE(AVG(l.price), 0) AS avg_price,
+                        COALESCE(SUM(l.price), 0) AS total_value
+                 FROM listing_categories c
+                 LEFT JOIN marketplace_listings l ON l.category_id = c.category_id
+                 GROUP BY c.category_id, c.name
+                 ORDER BY listing_count DESC, c.name ASC"
             )->fetchAll() ?: [];
 
             $byCategory = [];
@@ -456,12 +572,18 @@ class AdminModel extends Model
 
     public function reassignCategory(string $fromCategory, string $toCategory): int
     {
+        $fromId = $this->resolveLookupId("listing_categories", "category_id", $fromCategory);
+        $toId = $this->resolveLookupId("listing_categories", "category_id", $toCategory);
+        if ($fromId === null || $toId === null) {
+            throw new InvalidArgumentException("Invalid category selection.");
+        }
+
         $stmt = $this->db()->prepare(
-            "UPDATE marketplace_listings SET category = :to_cat WHERE category = :from_cat"
+            "UPDATE marketplace_listings SET category_id = :to_id WHERE category_id = :from_id"
         );
         $stmt->execute([
-            ":to_cat" => $toCategory,
-            ":from_cat" => $fromCategory,
+            ":to_id" => $toId,
+            ":from_id" => $fromId,
         ]);
         return $stmt->rowCount();
     }
@@ -604,6 +726,55 @@ class AdminModel extends Model
         $page = max(1, min($page, $totalPages));
         $offset = ($page - 1) * $perPage;
         return [$page, $totalPages, $offset];
+    }
+
+    private function resolveLookupId(string $table, string $idColumn, string $name): ?int
+    {
+        if (!isset(self::LOOKUP_TABLES[$table]) || self::LOOKUP_TABLES[$table] !== $idColumn) {
+            return null;
+        }
+        $stmt = $this->db()->prepare("SELECT {$idColumn} FROM {$table} WHERE name = :name LIMIT 1");
+        $stmt->execute([":name" => trim($name)]);
+        $id = $stmt->fetchColumn();
+        return $id !== false && $id !== null ? (int) $id : null;
+    }
+
+    /**
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function extractCourseAndYearLevel(array $data): array
+    {
+        $hasCourseKey = array_key_exists("course", $data);
+        $hasYearKey = array_key_exists("year_level", $data);
+
+        if ($hasCourseKey || $hasYearKey) {
+            $course = trim((string) ($data["course"] ?? ""));
+            $yearLevel = trim((string) ($data["year_level"] ?? ""));
+        } else {
+            $combined = trim((string) ($data["course_year"] ?? ""));
+            if ($combined === "") {
+                $course = "";
+                $yearLevel = "";
+            } else {
+                $parts = preg_split('/\s*(?:·|-)\s*/u', $combined, 2) ?: [$combined];
+                $course = trim((string) ($parts[0] ?? ""));
+                $yearLevel = trim((string) ($parts[1] ?? ""));
+            }
+        }
+
+        return [
+            $course !== "" ? mb_substr($course, 0, 80) : null,
+            $yearLevel !== "" ? mb_substr($yearLevel, 0, 30) : null,
+        ];
+    }
+
+    private function formatCourseYear(?string $course, ?string $yearLevel): string
+    {
+        $parts = array_filter(
+            [trim((string) $course), trim((string) $yearLevel)],
+            static fn(string $value): bool => $value !== ""
+        );
+        return implode(" · ", $parts);
     }
 
     private function toBool(mixed $value): bool

@@ -114,7 +114,16 @@ if ($method === "POST") {
                 $fullName = trim((string) ($body["full_name"] ?? ""));
                 $email = strtolower(trim((string) ($body["email"] ?? "")));
                 $username = trim((string) ($body["username"] ?? ""));
-                $courseYear = trim((string) ($body["course_year"] ?? ""));
+                $hasAtomicCourse = array_key_exists("course", $body) || array_key_exists("year_level", $body);
+                if ($hasAtomicCourse) {
+                    $course = trim((string) ($body["course"] ?? ""));
+                    $yearLevel = trim((string) ($body["year_level"] ?? ""));
+                } else {
+                    $legacyCourseYear = trim((string) ($body["course_year"] ?? ""));
+                    $parts = $legacyCourseYear !== "" ? (preg_split('/\s*(?:·|-)\s*/u', $legacyCourseYear, 2) ?: [$legacyCourseYear]) : ["", ""];
+                    $course = trim((string) ($parts[0] ?? ""));
+                    $yearLevel = trim((string) ($parts[1] ?? ""));
+                }
                 $contactInfo = trim((string) ($body["contact_info"] ?? ""));
                 $password = (string) ($body["password"] ?? "");
                 $isAdmin = !empty($body["is_admin"]);
@@ -150,7 +159,8 @@ if ($method === "POST") {
                     "full_name" => $fullName,
                     "email" => $email,
                     "username" => $username,
-                    "course_year" => $courseYear,
+                    "course" => mb_substr($course, 0, 80),
+                    "year_level" => mb_substr($yearLevel, 0, 30),
                     "contact_info" => $contactInfo,
                     "password" => $password,
                     "is_admin" => $isAdmin,
@@ -301,6 +311,8 @@ if ($method === "POST") {
         }
 
         adminApiResponse(400, ["success" => false, "message" => "Unsupported admin action."]);
+    } catch (InvalidArgumentException $e) {
+        adminApiResponse(422, ["success" => false, "message" => $e->getMessage()]);
     } catch (Throwable $e) {
         error_log("Admin API POST error: " . $e->getMessage());
         adminApiResponse(500, ["success" => false, "message" => "An error occurred while saving changes."]);
