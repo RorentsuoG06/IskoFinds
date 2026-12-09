@@ -55,7 +55,7 @@
                             <h6>Email</h6>
 
                             <p>
-                                iskofinds@example.com
+                                <a href="mailto:support_iskofinds@gercayo.dev">support_iskofinds@gercayo.dev</a>
                             </p>
 
                         </div>

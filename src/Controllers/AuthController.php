@@ -34,6 +34,15 @@ class AuthController extends Controller
         } elseif ($status === "invalid") {
             $message = "The email or password is incorrect.";
             $messageType = "danger";
+        } elseif ($status === "otp_expired") {
+            $message = "Your sign-in code has expired or was not requested. Request a new code.";
+            $messageType = "danger";
+        } elseif ($status === "otp_invalid") {
+            $message = "Invalid sign-in code. Please check your PUP Webmail and try again.";
+            $messageType = "danger";
+        } elseif ($status === "otp_attempts") {
+            $message = "Too many invalid attempts. Please request a new sign-in code.";
+            $messageType = "danger";
         } elseif ($status === "oauth_unconfigured") {
             $message = "Microsoft sign-in is not configured yet. Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in .env.";
             $messageType = "warning";

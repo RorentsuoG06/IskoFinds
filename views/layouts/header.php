@@ -26,7 +26,7 @@ if (!isset($currentPage)) {
           href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
     <link rel="stylesheet"
-          href="assets/css/custom.css?v=23">
+          href="assets/css/custom.css?v=27">
 </head>
 <body>
 
@@ -90,6 +90,13 @@ $navCsrfToken = $isLoggedIn ? csrfToken() : "";
                     </a>
                 </li>
 
+                <li class="nav-item">
+                    <a class="nav-link <?= $currentPage === 'forum' ? 'active' : '' ?>"
+                       href="forum.php">
+                        Forum
+                    </a>
+                </li>
+
                 <?php if ($isLoggedIn): ?>
                     <li class="nav-item">
                         <a class="nav-link <?= $currentPage === 'my_listings' ? 'active' : '' ?>"
@@ -107,6 +114,12 @@ $navCsrfToken = $isLoggedIn ? csrfToken() : "";
                 <?php endif; ?>
 
                 <?php if ($isAdminUser): ?>
+                    <li class="nav-item">
+                        <a class="nav-link <?= $currentPage === 'admin' ? 'active' : '' ?>"
+                           href="admin.php">
+                            Admin Panel
+                        </a>
+                    </li>
                     <li class="nav-item">
                         <a class="nav-link <?= $currentPage === 'moderation' ? 'active' : '' ?>"
                            href="moderation.php">

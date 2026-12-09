@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS auth_otps (
     otp_id SERIAL PRIMARY KEY,
     email VARCHAR(100) NOT NULL,
-    purpose VARCHAR(20) NOT NULL CHECK (purpose IN ('register', 'password_reset')),
+    purpose VARCHAR(20) NOT NULL CHECK (purpose IN ('register', 'password_reset', 'login')),
     otp_hash VARCHAR(255) NOT NULL,
     expires_at TIMESTAMP NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS marketplace_comments (
     parent_comment_id BIGINT REFERENCES marketplace_comments(comment_id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     comment_text TEXT NOT NULL,
+    image_path VARCHAR(255),
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_marketplace_comments_listing
@@ -241,6 +242,36 @@ CREATE TABLE IF NOT EXISTS chat_flag_keywords (
 CREATE INDEX IF NOT EXISTS idx_chat_flag_keywords_keyword
     ON chat_flag_keywords (keyword_id);
 
+CREATE TABLE IF NOT EXISTS forum_posts (
+    post_id BIGSERIAL PRIMARY KEY,
+    author_user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    category_id INTEGER NOT NULL REFERENCES listing_categories(category_id),
+    transaction_type_id INTEGER NOT NULL REFERENCES transaction_types(transaction_type_id),
+    title VARCHAR(150) NOT NULL,
+    body TEXT NOT NULL,
+    budget NUMERIC(10, 2),
+    status VARCHAR(20) NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'fulfilled', 'closed')),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_forum_posts_status_created ON forum_posts (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_forum_posts_category_created ON forum_posts (category_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_forum_posts_author_created ON forum_posts (author_user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS forum_comments (
+    comment_id BIGSERIAL PRIMARY KEY,
+    post_id BIGINT NOT NULL REFERENCES forum_posts(post_id) ON DELETE CASCADE,
+    author_user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    attached_listing_id INTEGER REFERENCES marketplace_listings(listing_id) ON DELETE SET NULL,
+    offer_price NUMERIC(10, 2),
+    comment_text TEXT NOT NULL,
+    image_path VARCHAR(255),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_forum_comments_post_created ON forum_comments (post_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_forum_comments_listing ON forum_comments (attached_listing_id);
+
 CREATE OR REPLACE FUNCTION pupmarket_set_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -267,4 +298,9 @@ CREATE TRIGGER marketplace_transactions_set_updated_at
 DROP TRIGGER IF EXISTS chat_flagged_messages_set_updated_at ON chat_flagged_messages;
 CREATE TRIGGER chat_flagged_messages_set_updated_at
     BEFORE UPDATE ON chat_flagged_messages
+    FOR EACH ROW EXECUTE FUNCTION pupmarket_set_updated_at();
+
+DROP TRIGGER IF EXISTS forum_posts_set_updated_at ON forum_posts;
+CREATE TRIGGER forum_posts_set_updated_at
+    BEFORE UPDATE ON forum_posts
     FOR EACH ROW EXECUTE FUNCTION pupmarket_set_updated_at();

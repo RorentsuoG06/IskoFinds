@@ -16,7 +16,7 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS public.auth_otps (
     otp_id SERIAL PRIMARY KEY,
     email VARCHAR(100) NOT NULL,
-    purpose VARCHAR(20) NOT NULL CHECK (purpose IN ('register', 'password_reset')),
+    purpose VARCHAR(20) NOT NULL CHECK (purpose IN ('register', 'password_reset', 'login')),
     otp_hash VARCHAR(255) NOT NULL,
     expires_at TIMESTAMP NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,

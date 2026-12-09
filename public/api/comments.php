@@ -2,6 +2,7 @@
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/StorageService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -10,6 +11,54 @@ function commentsJsonResponse(int $statusCode, array $data): void
     http_response_code($statusCode);
     echo json_encode($data, JSON_UNESCAPED_SLASHES);
     exit;
+}
+
+function handleOptionalCommentImageUpload(): array
+{
+    if (!isset($_FILES["image"]) || !is_array($_FILES["image"]) || ($_FILES["image"]["error"] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return ["ok" => true, "url" => null, "error" => "", "status" => 200];
+    }
+
+    $file = $_FILES["image"];
+    if (
+        ($file["error"] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK ||
+        !is_uploaded_file((string) ($file["tmp_name"] ?? "")) ||
+        (int) ($file["size"] ?? 0) < 1 ||
+        (int) ($file["size"] ?? 0) > 2 * 1024 * 1024
+    ) {
+        return ["ok" => false, "url" => null, "error" => "Comment image must be smaller than 2MB.", "status" => 422];
+    }
+
+    $allowed = [
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+    ];
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file((string) $file["tmp_name"]);
+    if (!isset($allowed[$mime])) {
+        return ["ok" => false, "url" => null, "error" => "Use JPG, PNG, or WEBP images only.", "status" => 422];
+    }
+
+    $saved = storageUploadImage(
+        (string) $file["tmp_name"],
+        $mime,
+        $allowed[$mime],
+        "comments",
+        "comment_" . bin2hex(random_bytes(12)),
+        1000
+    );
+    if ($saved === null) {
+        $err = storageLastError();
+        return [
+            "ok" => false,
+            "url" => null,
+            "error" => $err !== "" ? "Unable to save image. " . $err : "Unable to save image.",
+            "status" => 500,
+        ];
+    }
+
+    return ["ok" => true, "url" => $saved["url"], "error" => "", "status" => 200];
 }
 
 ensureSessionStarted();
@@ -46,7 +95,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 
     $stmt = appdb_prepare(
         $conn,
-        "SELECT c.comment_id, c.listing_id, c.parent_comment_id, c.user_id, c.comment_text, c.created_at,
+        "SELECT c.comment_id, c.listing_id, c.parent_comment_id, c.user_id, c.comment_text, c.image_path, c.created_at,
                 u.full_name, u.username, u.avatar_path
          FROM marketplace_comments c
          INNER JOIN users u ON u.user_id = c.user_id
@@ -77,6 +126,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                 "authorAvatar" => (string) ($row["avatar_path"] ?? ""),
                 "isSeller" => $commentUserId === (int) $sellerUserId,
                 "commentText" => (string) $row["comment_text"],
+                "imagePath" => $row["image_path"] ? (string) $row["image_path"] : null,
                 "createdAt" => date("M j, Y g:i A", strtotime((string) $row["created_at"])),
                 "canDelete" => $viewerId > 0 && ($commentUserId === $viewerId || (int) $sellerUserId === $viewerId),
                 "canReply" => $viewerId > 0 && $row["parent_comment_id"] === null,
@@ -139,7 +189,7 @@ if ($action === "delete") {
 
     $lookupStmt = appdb_prepare(
         $conn,
-        "SELECT c.user_id, l.seller_user_id
+        "SELECT c.user_id, l.seller_user_id, c.image_path
          FROM marketplace_comments c
          INNER JOIN marketplace_listings l ON l.listing_id = c.listing_id
          WHERE c.comment_id = ?
@@ -149,9 +199,12 @@ if ($action === "delete") {
         appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to delete comment."]);
     }
+    $commentOwnerId = 0;
+    $sellerUserId = 0;
+    $commentImagePath = null;
     appdb_stmt_bind_param($lookupStmt, "i", $commentId);
     appdb_stmt_execute($lookupStmt);
-    appdb_stmt_bind_result($lookupStmt, $commentOwnerId, $sellerUserId);
+    appdb_stmt_bind_result($lookupStmt, $commentOwnerId, $sellerUserId, $commentImagePath);
     $found = appdb_stmt_fetch($lookupStmt);
     appdb_stmt_close($lookupStmt);
 
@@ -169,6 +222,10 @@ if ($action === "delete") {
     appdb_stmt_execute($delStmt);
     appdb_stmt_close($delStmt);
     appdb_close($conn);
+
+    if (is_string($commentImagePath) && $commentImagePath !== "") {
+        storageDeleteImage($commentImagePath);
+    }
 
     commentsJsonResponse(200, ["success" => true, "commentId" => (int) $commentId]);
 }
@@ -236,18 +293,31 @@ if ($action === "reply") {
     $parentCommentIdParam = (int) $parentCommentId;
 }
 
+$uploadResult = handleOptionalCommentImageUpload();
+if (!$uploadResult["ok"]) {
+    appdb_close($conn);
+    commentsJsonResponse($uploadResult["status"], ["success" => false, "message" => $uploadResult["error"]]);
+}
+$imagePathParam = $uploadResult["url"];
+
 $insertStmt = appdb_prepare(
     $conn,
-    "INSERT INTO marketplace_comments (listing_id, parent_comment_id, user_id, comment_text)
-     VALUES (?, ?, ?, ?)"
+    "INSERT INTO marketplace_comments (listing_id, parent_comment_id, user_id, comment_text, image_path)
+     VALUES (?, ?, ?, ?, ?)"
 );
 if (!$insertStmt) {
+    if ($imagePathParam !== null) {
+        storageDeleteImage($imagePathParam);
+    }
     appdb_close($conn);
     commentsJsonResponse(500, ["success" => false, "message" => "Unable to post comment."]);
 }
-appdb_stmt_bind_param($insertStmt, "iiis", $listingId, $parentCommentIdParam, $viewerId, $commentText);
+appdb_stmt_bind_param($insertStmt, "iiiss", $listingId, $parentCommentIdParam, $viewerId, $commentText, $imagePathParam);
 if (!appdb_stmt_execute($insertStmt)) {
     appdb_stmt_close($insertStmt);
+    if ($imagePathParam !== null) {
+        storageDeleteImage($imagePathParam);
+    }
     appdb_close($conn);
     commentsJsonResponse(500, ["success" => false, "message" => "Unable to post comment."]);
 }
@@ -258,6 +328,9 @@ $userStmt = appdb_prepare(
     $conn,
     "SELECT full_name, username, avatar_path FROM users WHERE user_id = ? LIMIT 1"
 );
+$fullName = null;
+$username = null;
+$avatarPath = null;
 appdb_stmt_bind_param($userStmt, "i", $viewerId);
 appdb_stmt_execute($userStmt);
 appdb_stmt_bind_result($userStmt, $fullName, $username, $avatarPath);
@@ -274,6 +347,7 @@ $newComment = [
     "authorAvatar" => (string) ($avatarPath ?? ""),
     "isSeller" => $viewerId === (int) $sellerUserId,
     "commentText" => $commentText,
+    "imagePath" => $imagePathParam,
     "createdAt" => date("M j, Y g:i A"),
     "canDelete" => true,
     "canReply" => $parentCommentIdParam === null,

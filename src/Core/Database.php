@@ -41,12 +41,14 @@ class Database
             $dsn = "mysql:host={$host};port={$port};dbname={$dbname};charset=utf8mb4";
         }
 
+        $pdoOptions = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ];
+
         try {
-            $this->pdo = new PDO($dsn, $user, $pass, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES => false,
-            ]);
+            $this->pdo = $this->connectWithFallback($dsn, $user, $pass, $pdoOptions, $host, $port, $dbname, $sslmode ?? null);
             $this->pdo->exec(
                 $this->driver === "pgsql"
                 ? "SET TIME ZONE 'UTC'"
@@ -55,6 +57,57 @@ class Database
         } catch (PDOException $e) {
             error_log("Database connection failed: " . $e->getMessage());
             throw new RuntimeException("Unable to connect to the database.", 0, $e);
+        }
+    }
+
+    private function connectWithFallback(
+        string $dsn,
+        string $user,
+        string $pass,
+        array $options,
+        string $host,
+        string $port,
+        string $dbname,
+        ?string $sslmode
+    ): PDO {
+        try {
+            return new PDO($dsn, $user, $pass, $options);
+        } catch (PDOException $firstError) {
+            if (
+                $this->driver !== "pgsql" ||
+                filter_var($host, FILTER_VALIDATE_IP) !== false ||
+                stripos($firstError->getMessage(), "could not translate host name") === false
+            ) {
+                throw $firstError;
+            }
+
+            $ips = [];
+            $records = @dns_get_record($host, DNS_A);
+            if (is_array($records)) {
+                foreach ($records as $record) {
+                    if (!empty($record["ip"]) && filter_var($record["ip"], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                        $ips[] = (string) $record["ip"];
+                    }
+                }
+            }
+            if ($ips === []) {
+                $resolved = gethostbyname($host);
+                if ($resolved !== $host && filter_var($resolved, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                    $ips[] = $resolved;
+                }
+            }
+
+            $lastError = $firstError;
+            foreach (array_values(array_unique($ips)) as $ip) {
+                $fallbackDsn = "pgsql:host={$host};hostaddr={$ip};port={$port};dbname={$dbname};sslmode=" . ($sslmode ?? "require");
+                try {
+                    return new PDO($fallbackDsn, $user, $pass, $options);
+                } catch (PDOException $retryError) {
+                    $lastError = $retryError;
+                }
+            }
+
+            throw $lastError;
         }
     }
 
