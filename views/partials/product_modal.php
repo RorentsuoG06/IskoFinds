@@ -106,17 +106,20 @@
                               data-csrf-token="<?= htmlspecialchars(csrfToken()) ?>">
                             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                                 <span class="small fw-semibold">Rate this seller:</span>
-                                <div class="star-picker" id="sellerStarPicker" role="radiogroup" aria-label="Seller rating">
-                                    <?php for ($s = 1; $s <= 5; $s++): ?>
-                                        <button type="button"
-                                                class="star-picker__btn"
-                                                role="radio"
-                                                aria-checked="false"
-                                                data-star="<?= $s ?>"
-                                                aria-label="Rate <?= $s ?> star<?= $s > 1 ? 's' : '' ?>">
-                                            <i class="bi bi-star"></i>
-                                        </button>
-                                    <?php endfor; ?>
+                                <div class="star-picker-wrap">
+                                    <span id="sellerStarLabel" class="star-picker__label" aria-live="polite">Select stars</span>
+                                    <div class="star-picker" id="sellerStarPicker" role="radiogroup" aria-label="Seller rating">
+                                        <?php for ($s = 1; $s <= 5; $s++): ?>
+                                            <button type="button"
+                                                    class="star-picker__btn"
+                                                    role="radio"
+                                                    aria-checked="false"
+                                                    data-star="<?= $s ?>"
+                                                    aria-label="Rate <?= $s ?> star<?= $s > 1 ? 's' : '' ?>">
+                                                <i class="bi bi-star"></i>
+                                            </button>
+                                        <?php endfor; ?>
+                                    </div>
                                 </div>
                             </div>
                             <div class="input-group input-group-sm">

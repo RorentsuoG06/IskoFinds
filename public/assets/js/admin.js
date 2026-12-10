@@ -1002,6 +1002,21 @@
         }
     });
 
+    function setUserCourseValue(value) {
+        const select = document.getElementById("userFormCourse");
+        if (!select) return;
+        const normalized = String(value || "").trim();
+        select.querySelectorAll("option[data-legacy-course]").forEach((opt) => opt.remove());
+        if (normalized !== "" && !Array.from(select.options).some((opt) => opt.value === normalized)) {
+            const legacyOpt = document.createElement("option");
+            legacyOpt.value = normalized;
+            legacyOpt.textContent = normalized;
+            legacyOpt.dataset.legacyCourse = "true";
+            select.appendChild(legacyOpt);
+        }
+        select.value = normalized;
+    }
+
     // User Modal & CRUD
     document.getElementById("addUserBtn")?.addEventListener("click", () => {
         clearUserFormError();
@@ -1010,7 +1025,7 @@
         document.getElementById("userFormFullName").value = "";
         document.getElementById("userFormEmail").value = "";
         document.getElementById("userFormUsername").value = "";
-        document.getElementById("userFormCourse").value = "";
+        setUserCourseValue("");
         setUserYearLevelValue("");
         document.getElementById("userFormContact").value = "";
         document.getElementById("userFormPassword").value = "";
@@ -1032,7 +1047,7 @@
             document.getElementById("userFormFullName").value = user.full_name || "";
             document.getElementById("userFormEmail").value = user.email || "";
             document.getElementById("userFormUsername").value = user.username || "";
-            document.getElementById("userFormCourse").value = user.course || "";
+            setUserCourseValue(user.course || "");
             setUserYearLevelValue(user.year_level || "");
             document.getElementById("userFormContact").value = user.contact_info || "";
             document.getElementById("userFormPassword").value = "";

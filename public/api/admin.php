@@ -195,7 +195,7 @@ if ($method === "POST") {
                     "full_name" => $fullName,
                     "email" => $email,
                     "username" => $username,
-                    "course" => mb_substr($course, 0, 80),
+                    "course" => mb_substr($course, 0, 150),
                     "year_level" => mb_substr($yearLevel, 0, 30),
                     "contact_info" => $contactInfo,
                     "password" => $password,
