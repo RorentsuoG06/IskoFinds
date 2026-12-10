@@ -221,6 +221,7 @@ if ($transactionId !== null) {
     $peerDisplayName = nexconnDisplayName($peerName !== "" ? $peerName : $peerUsername);
     $peer = [
         "userId" => $peerNexconnId,
+        "appUserId" => (int) $counterpartyId,
         "name" => $peerDisplayName,
         "username" => (string) $peerUsername,
         "avatarUrl" => is_string($peerAvatar) && trim($peerAvatar) !== "" ? ltrim(trim($peerAvatar), "/") : null
@@ -331,6 +332,7 @@ if ($transactionId !== null) {
     }
     $peer = [
         "userId" => $peerNexconnId,
+        "appUserId" => (int) $peerUserId,
         "name" => nexconnDisplayName($peerName),
         "username" => (string) $peerUsername,
         "avatarUrl" => is_string($peerAvatar) && trim($peerAvatar) !== "" ? ltrim(trim($peerAvatar), "/") : null
@@ -425,6 +427,7 @@ if ($transactionId !== null) {
 
     $peer = [
         "userId" => $peerNexconnId,
+        "appUserId" => (int) $targetPeerUserId,
         "name" => nexconnDisplayName($peerName !== "" ? $peerName : $peerUsername),
         "username" => (string) $peerUsername,
         "avatarUrl" => is_string($peerAvatar) && trim($peerAvatar) !== "" ? ltrim(trim($peerAvatar), "/") : null

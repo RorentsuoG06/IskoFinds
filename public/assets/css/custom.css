@@ -3239,6 +3239,71 @@ nc-chat-ui-app-provider {
     background: #fcfaf8;
 }
 
+.star-picker-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.star-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.2rem 0.45rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #faf6f2;
+}
+
+.star-picker__btn {
+    display: inline-flex;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #c8beb6;
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: transform 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.star-picker__btn:hover,
+.star-picker__btn.is-hover {
+    background: rgba(245, 158, 11, 0.12);
+    color: #f59e0b;
+    transform: scale(1.12);
+}
+
+.star-picker__btn.is-active {
+    color: #f59e0b;
+}
+
+.star-picker__btn:active {
+    transform: scale(0.96);
+}
+
+.star-picker__btn:focus-visible {
+    outline: 2px solid var(--pup-maroon);
+    outline-offset: 2px;
+}
+
+.star-picker__label {
+    min-width: 5.5rem;
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: right;
+}
+
+.star-picker__label.has-value {
+    color: #b45309;
+}
+
 .seller-info-box strong {
     color: var(--ink);
 }

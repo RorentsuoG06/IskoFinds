@@ -141,6 +141,21 @@ if (appElement && statusElement) {
             fill: var(--pup-maroon, #800000) !important;
             stroke: var(--pup-maroon, #800000) !important;
         }
+        .nc-channel-detail-bar .info {
+            cursor: pointer;
+            border-radius: 10px;
+            padding: 4px 8px;
+            transition: background-color 140ms ease;
+        }
+
+        .nc-channel-detail-bar .info:hover {
+            background-color: rgba(128, 0, 0, 0.06);
+        }
+
+        .nc-channel-detail-bar .info:hover .name {
+            color: var(--pup-maroon, #800000) !important;
+            text-decoration: underline;
+        }
     `;
 
     function setStatus(message, state = "loading") {
@@ -649,6 +664,17 @@ if (appElement && statusElement) {
         themeStyle.textContent = chatThemeStyles;
         shadowRoot.append(themeStyle);
 
+        if (element.tagName && element.tagName.toLowerCase() === "nc-channel-detail-bar-provider") {
+            shadowRoot.addEventListener("click", (event) => {
+                const target = event.target instanceof Element ? event.target : null;
+                if (!target || !target.closest(".nc-channel-detail-bar .info")) {
+                    return;
+                }
+                event.stopPropagation();
+                void openActivePeerProfile();
+            });
+        }
+
         const observer = new MutationObserver((records) => {
             for (const record of records) {
                 for (const node of record.addedNodes) {
@@ -728,6 +754,24 @@ if (appElement && statusElement) {
         return `₱${price.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
 
+    async function openActivePeerProfile() {
+        if (!activePeerNexconnId || isActivePeerBlocked()) {
+            return;
+        }
+        let cached = profileCache.get(activePeerNexconnId);
+        if (!cached || !cached.appUserId) {
+            try {
+                await getUserProfiles([activePeerNexconnId]);
+                cached = profileCache.get(activePeerNexconnId);
+            } catch {
+                // Ignore profile lookup errors.
+            }
+        }
+        if (cached && Number.isInteger(Number(cached.appUserId)) && Number(cached.appUserId) > 0) {
+            window.location.href = `seller.php?id=${encodeURIComponent(String(cached.appUserId))}`;
+        }
+    }
+
     function updateActivePeerBadge() {
         if (!activePeerBadgeEl) {
             return;
@@ -735,6 +779,7 @@ if (appElement && statusElement) {
         if (!activePeerNexconnId) {
             activePeerBadgeEl.classList.add("d-none");
             activePeerBadgeEl.textContent = "";
+            activePeerBadgeEl.removeAttribute("href");
             return;
         }
         const cached = profileCache.get(activePeerNexconnId);
@@ -744,6 +789,16 @@ if (appElement && statusElement) {
             return;
         }
         activePeerBadgeEl.textContent = `Chatting with: ${displayName}`;
+        const appUserId = Number(cached?.appUserId || 0);
+        if (appUserId > 0 && !isActivePeerBlocked()) {
+            activePeerBadgeEl.href = `seller.php?id=${encodeURIComponent(String(appUserId))}`;
+            activePeerBadgeEl.title = `View ${displayName}'s profile`;
+            activePeerBadgeEl.classList.remove("pe-none");
+        } else {
+            activePeerBadgeEl.removeAttribute("href");
+            activePeerBadgeEl.title = "";
+            activePeerBadgeEl.classList.add("pe-none");
+        }
         activePeerBadgeEl.classList.remove("d-none");
     }
 
@@ -770,6 +825,17 @@ if (appElement && statusElement) {
 
         if (listingSellerNameEl) {
             listingSellerNameEl.textContent = listing.sellerName || (isTxContext ? (listing.peerRoleLabel || "User") : "Seller");
+            const cachedPeer = peerId ? profileCache.get(peerId) : null;
+            const peerAppId = Number(cachedPeer?.appUserId || 0);
+            if (listingSellerNameEl.tagName === "A") {
+                if (peerAppId > 0 && !isPeerBlocked(peerId)) {
+                    listingSellerNameEl.href = `seller.php?id=${encodeURIComponent(String(peerAppId))}`;
+                    listingSellerNameEl.title = `View ${listingSellerNameEl.textContent}'s profile`;
+                } else {
+                    listingSellerNameEl.removeAttribute("href");
+                    listingSellerNameEl.title = "";
+                }
+            }
         }
         if (listingContextSubtitleEl) {
             listingContextSubtitleEl.textContent = isTxContext
@@ -1185,6 +1251,7 @@ if (appElement && statusElement) {
                 if (session.peer.name) {
                     profileCache.set(session.peer.userId, {
                         userId: session.peer.userId,
+                        appUserId: session.peer.appUserId || 0,
                         name: session.peer.name,
                         avatarUrl: session.peer.avatarUrl || undefined
                     });

@@ -108,7 +108,7 @@ if (isset($_FILES["avatar"]) && $_FILES["avatar"]["error"] !== UPLOAD_ERR_NO_FIL
     }
 }
 
-$courseParam = $course !== "" ? mb_substr($course, 0, 80) : null;
+$courseParam = $course !== "" ? mb_substr($course, 0, 150) : null;
 $yearLevelParam = $yearLevel !== "" ? mb_substr($yearLevel, 0, 30) : null;
 $contactInfoParam = $contactInfo !== "" ? mb_substr($contactInfo, 0, 100) : null;
 $bioParam = $bio !== "" ? mb_substr($bio, 0, 255) : null;

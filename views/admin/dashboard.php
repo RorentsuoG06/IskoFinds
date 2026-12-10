@@ -596,7 +596,12 @@
                     <div class="row g-2 mb-3">
                         <div class="col-sm-7">
                             <label class="form-label small fw-semibold" for="userFormCourse">Course / Program</label>
-                            <input type="text" class="form-control" id="userFormCourse" maxlength="80" placeholder="e.g. BSIT">
+                            <select class="form-select" id="userFormCourse">
+                                <option value="">Select course / program</option>
+                                <?php foreach (\App\Models\User::VALID_COURSES as $courseOption): ?>
+                                    <option value="<?= htmlspecialchars($courseOption) ?>"><?= htmlspecialchars($courseOption) ?></option>
+                                <?php endforeach; ?>
+                            </select>
                         </div>
                         <div class="col-sm-5">
                             <label class="form-label small fw-semibold" for="userFormYearLevel">Year Level</label>
@@ -721,6 +726,6 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="assets/js/dialogs.js?v=1"></script>
-<script src="assets/js/admin.js?v=9"></script>
+<script src="assets/js/admin.js?v=10"></script>
 </body>
 </html>

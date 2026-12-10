@@ -19,7 +19,10 @@
                        class="chat-unread-summary mb-0"
                        role="status"
                        aria-live="polite">Loading unread conversations…</p>
-                    <span id="chatActivePeerBadge" class="chat-active-peer-badge d-none"></span>
+                    <a id="chatActivePeerBadge"
+                       href="#"
+                       class="chat-active-peer-badge d-none text-decoration-none"
+                       title="View seller profile"></a>
                 </div>
                 <div class="chat-safety-actions">
                     <button type="button"
@@ -43,7 +46,7 @@
                 <div class="chat-listing-context-header">
                     <div class="chat-listing-seller-label">
                         <i class="bi bi-person-badge-fill text-pup"></i>
-                        <span id="chatListingSellerName" class="fw-semibold"></span>
+                        <a id="chatListingSellerName" href="#" class="fw-semibold text-decoration-none text-reset"></a>
                         <span id="chatListingContextSubtitle" class="text-muted small">· You're inquiring about this item</span>
                     </div>
                     <div class="d-flex align-items-center gap-2">
@@ -133,4 +136,4 @@
     </div>
 </div>
 
-<script type="module" src="assets/js/nexconn-chat.bundle.js?v=18"></script>
+<script type="module" src="assets/js/nexconn-chat.bundle.js?v=19"></script>

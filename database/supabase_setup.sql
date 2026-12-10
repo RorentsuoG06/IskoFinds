@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(100) NOT NULL UNIQUE,
     username VARCHAR(50) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
-    course VARCHAR(80),
+    course VARCHAR(150),
     year_level VARCHAR(30),
     contact_info VARCHAR(100),
     bio VARCHAR(255),

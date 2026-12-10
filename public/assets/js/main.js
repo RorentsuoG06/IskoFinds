@@ -255,13 +255,34 @@
         }
     }
 
-    function updateStarPicker() {
+    const STAR_RATING_LABELS = {
+        1: "1/5 · Poor",
+        2: "2/5 · Fair",
+        3: "3/5 · Good",
+        4: "4/5 · Great",
+        5: "5/5 · Excellent"
+    };
+
+    function updateStarPicker(previewValue = 0) {
+        const displayValue = previewValue > 0 ? previewValue : selectedSellerRating;
         document.querySelectorAll("#sellerStarPicker [data-star]").forEach(function (button) {
             const value = Number(button.dataset.star);
-            const selected = value <= selectedSellerRating;
+            const filled = value <= displayValue;
+            const isHoverFill = previewValue > 0 && value <= previewValue;
+            const isSelectedFill = value <= selectedSellerRating;
             button.setAttribute("aria-checked", value === selectedSellerRating ? "true" : "false");
-            button.querySelector("i").className = selected ? "bi bi-star-fill" : "bi bi-star";
+            button.classList.toggle("is-active", isSelectedFill);
+            button.classList.toggle("is-hover", isHoverFill);
+            const icon = button.querySelector("i");
+            if (icon) {
+                icon.className = filled ? "bi bi-star-fill" : "bi bi-star";
+            }
         });
+        const label = document.getElementById("sellerStarLabel");
+        if (label) {
+            label.textContent = STAR_RATING_LABELS[displayValue] || "Select stars";
+            label.classList.toggle("has-value", displayValue > 0);
+        }
     }
 
     async function loadSellerRatings(product) {
@@ -1031,10 +1052,23 @@
             }
         });
 
+        const starPicker = document.getElementById("sellerStarPicker");
+        starPicker?.addEventListener("mouseleave", function () {
+            updateStarPicker(0);
+        });
         document.querySelectorAll("#sellerStarPicker [data-star]").forEach(function (button) {
+            button.addEventListener("mouseenter", function () {
+                updateStarPicker(Number(button.dataset.star));
+            });
+            button.addEventListener("focus", function () {
+                updateStarPicker(Number(button.dataset.star));
+            });
+            button.addEventListener("blur", function () {
+                updateStarPicker(0);
+            });
             button.addEventListener("click", function () {
                 selectedSellerRating = Number(button.dataset.star);
-                updateStarPicker();
+                updateStarPicker(0);
             });
         });
 

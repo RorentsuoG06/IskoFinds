@@ -171,18 +171,27 @@
                         </div>
 
                         <!-- Course + Year Level -->
+                        <?php
+                        $courseOptions = \App\Models\User::VALID_COURSES;
+                        $currentCourse = trim((string) ($course ?? ""));
+                        $hasCustomLegacyCourse = $currentCourse !== "" && !in_array($currentCourse, $courseOptions, true);
+                        ?>
                         <div class="row g-3 mb-3">
                             <div class="col-md-7">
                                 <label class="form-label" for="profileCourse">Course / Program</label>
                                 <div class="input-group">
                                     <span class="input-group-text"><i class="bi bi-mortarboard"></i></span>
-                                    <input type="text"
-                                           class="form-control"
-                                           id="profileCourse"
-                                           name="course"
-                                           placeholder="e.g. BSIT"
-                                           maxlength="80"
-                                           value="<?= htmlspecialchars($course ?? "") ?>">
+                                    <select class="form-select" id="profileCourse" name="course">
+                                        <option value="">Select course / program</option>
+                                        <?php if ($hasCustomLegacyCourse): ?>
+                                            <option value="<?= htmlspecialchars($currentCourse) ?>" selected><?= htmlspecialchars($currentCourse) ?></option>
+                                        <?php endif; ?>
+                                        <?php foreach ($courseOptions as $courseOption): ?>
+                                            <option value="<?= htmlspecialchars($courseOption) ?>" <?= $currentCourse === $courseOption ? "selected" : "" ?>>
+                                                <?= htmlspecialchars($courseOption) ?>
+                                            </option>
+                                        <?php endforeach; ?>
+                                    </select>
                                 </div>
                             </div>
                             <div class="col-md-5">

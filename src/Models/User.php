@@ -7,6 +7,19 @@ use App\Core\Model;
 
 class User extends Model
 {
+    public const VALID_COURSES = [
+        "Bachelor in Elementary Education (BEED)",
+        "Bachelor of Science in Accountancy (BSA)",
+        "Bachelor of Science in Business Administration major in Human Resource Management (BSBA-HRM)",
+        "Bachelor of Science in Computer Engineering (BSCpE)",
+        "Bachelor of Science in Industrial Engineering (BSIE)",
+        "Bachelor of Science in Information Technology (BSIT)",
+        "Bachelor of Secondary Education major in English (BSEDEN)",
+        "Bachelor of Secondary Education major in Social Studies (BSEDSS)",
+        "Diploma in Computer Engineering Technology (DCET)",
+        "Diploma in Information Communication Technology (DIT)",
+    ];
+
     public function findById(int $userId): ?array
     {
         $stmt = $this->db()->prepare(

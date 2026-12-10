@@ -1089,7 +1089,7 @@ class AdminModel extends Model
         }
 
         return [
-            $course !== "" ? mb_substr($course, 0, 80) : null,
+            $course !== "" ? mb_substr($course, 0, 150) : null,
             $yearLevel !== "" ? mb_substr($yearLevel, 0, 30) : null,
         ];
     }
