@@ -19,7 +19,9 @@
             <div class="col-lg-6">
 
                 <div class="about-icon">
-                    <i class="bi bi-shop-window"></i>
+                    <img src="images/iskofinds-logo.png"
+                         alt="IskoFinds logo"
+                         class="about-brand-logo">
                 </div>
 
             </div>
@@ -40,7 +42,7 @@
                     The website provides a simple way for students
                     to find affordable pre-loved items, school
                     supplies, books, uniforms, gadgets, and other
-                    useful products.
+                    useful listings.
                 </p>
 
                 <p>

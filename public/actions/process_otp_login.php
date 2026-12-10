@@ -80,7 +80,7 @@ if (!password_verify($otp, $otpHash)) {
 
 $userStmt = appdb_prepare(
     $conn,
-    "SELECT user_id, full_name, username
+    "SELECT user_id, full_name, username, is_suspended
      FROM users
      WHERE email = ?
      LIMIT 1"
@@ -97,7 +97,8 @@ appdb_stmt_execute($userStmt);
 $userId = 0;
 $fullName = "";
 $dbUsername = "";
-appdb_stmt_bind_result($userStmt, $userId, $fullName, $dbUsername);
+$isSuspended = false;
+appdb_stmt_bind_result($userStmt, $userId, $fullName, $dbUsername, $isSuspended);
 
 if (!appdb_stmt_fetch($userStmt)) {
     appdb_stmt_close($userStmt);
@@ -106,6 +107,12 @@ if (!appdb_stmt_fetch($userStmt)) {
     exit;
 }
 appdb_stmt_close($userStmt);
+
+if ($isSuspended === true || $isSuspended === 1 || $isSuspended === "1" || $isSuspended === "t" || $isSuspended === "true") {
+    appdb_close($conn);
+    header("Location: ../login.php?status=suspended");
+    exit;
+}
 
 $cleanupStmt = appdb_prepare($conn, "DELETE FROM auth_otps WHERE email = ? AND purpose = 'login'");
 if ($cleanupStmt) {

@@ -82,29 +82,7 @@
                 </div>
 
 
-                <div class="mt-4">
 
-                    <h5>
-                        Follow Us
-                    </h5>
-
-                    <div class="social-icons">
-
-                        <a href="#">
-                            <i class="bi bi-facebook"></i>
-                        </a>
-
-                        <a href="#">
-                            <i class="bi bi-instagram"></i>
-                        </a>
-
-                        <a href="#">
-                            <i class="bi bi-messenger"></i>
-                        </a>
-
-                    </div>
-
-                </div>
 
             </div>
 
@@ -126,8 +104,7 @@
                     <?php endif; ?>
 
 
-                    <form method="POST"
-                          action="actions/process_contact.php">
+                    <form method="POST" action="actions/process_contact.php">
 
                         <div class="mb-3">
 
@@ -135,11 +112,8 @@
                                 Name
                             </label>
 
-                            <input type="text"
-                                   class="form-control"
-                                   name="name"
-                                   value="<?= htmlspecialchars($name ?? "") ?>"
-                                   required>
+                            <input type="text" class="form-control" name="name"
+                                value="<?= htmlspecialchars($name ?? "") ?>" required>
 
                         </div>
 
@@ -150,11 +124,8 @@
                                 Email
                             </label>
 
-                            <input type="email"
-                                   class="form-control"
-                                   name="email"
-                                   value="<?= htmlspecialchars($email ?? "") ?>"
-                                   required>
+                            <input type="email" class="form-control" name="email"
+                                value="<?= htmlspecialchars($email ?? "") ?>" required>
 
                         </div>
 
@@ -165,11 +136,8 @@
                                 Subject
                             </label>
 
-                            <input type="text"
-                                   class="form-control"
-                                   name="subject"
-                                   value="<?= htmlspecialchars($subject ?? "") ?>"
-                                   required>
+                            <input type="text" class="form-control" name="subject"
+                                value="<?= htmlspecialchars($subject ?? "") ?>" required>
 
                         </div>
 
@@ -180,16 +148,13 @@
                                 Message
                             </label>
 
-                            <textarea class="form-control"
-                                      name="message"
-                                      rows="5"
-                                      required><?= htmlspecialchars($messageText ?? "") ?></textarea>
+                            <textarea class="form-control" name="message" rows="5"
+                                required><?= htmlspecialchars($messageText ?? "") ?></textarea>
 
                         </div>
 
 
-                        <button type="submit"
-                                class="btn btn-pup">
+                        <button type="submit" class="btn btn-pup">
 
                             <i class="bi bi-send"></i>
                             Send Message
@@ -207,4 +172,3 @@
     </div>
 
 </section>
-

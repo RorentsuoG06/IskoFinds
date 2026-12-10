@@ -1,7 +1,10 @@
 <?php
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
+require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/ChatSafetyService.php";
 require_once __DIR__ . "/../../src/Services/StorageService.php";
+require_once __DIR__ . "/../../src/Services/NotificationService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -101,8 +104,51 @@ function forumResolveLookupId(AppDatabaseConnection $conn, string $table, string
     return $found ? (int) $id : null;
 }
 
+function fetchAuthorForumApprovalCounts(AppDatabaseConnection $conn, int $authorUserId): array
+{
+    $counts = [
+        "all" => 0,
+        "pending" => 0,
+        "approved" => 0,
+        "rejected" => 0,
+    ];
+
+    $stmt = appdb_prepare(
+        $conn,
+        "SELECT approval_status, COUNT(*) AS cnt
+         FROM forum_posts
+         WHERE author_user_id = ?
+         GROUP BY approval_status"
+    );
+    if (!$stmt) {
+        return $counts;
+    }
+
+    appdb_stmt_bind_param($stmt, "i", $authorUserId);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        return $counts;
+    }
+
+    $res = appdb_stmt_get_result($stmt);
+    if ($res) {
+        while ($row = appdb_fetch_assoc($res)) {
+            $key = (string) ($row["approval_status"] ?? "");
+            $cnt = (int) ($row["cnt"] ?? 0);
+            if (isset($counts[$key])) {
+                $counts[$key] = $cnt;
+            }
+            $counts["all"] += $cnt;
+        }
+        appdb_free_result($res);
+    }
+    appdb_stmt_close($stmt);
+    return $counts;
+}
+
 ensureSessionStarted();
 restoreRememberedSession();
+ensureChatSafetySchema($conn);
 
 $viewerId = isset($_SESSION["user_id"]) ? (int) $_SESSION["user_id"] : 0;
 $viewerIsAdmin = $viewerId > 0 && isAdmin();
@@ -131,7 +177,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
              FROM marketplace_listings l
              INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id
              INNER JOIN listing_conditions cond ON cond.condition_id = l.condition_id
-             WHERE l.seller_user_id = ?
+             WHERE l.seller_user_id = ? AND l.approval_status = 'approved'
              ORDER BY l.created_at DESC, l.listing_id DESC
              LIMIT 50"
         );
@@ -172,6 +218,31 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             forumJsonResponse(422, ["success" => false, "message" => "Invalid forum post."]);
         }
 
+        $postCheckStmt = appdb_prepare(
+            $conn,
+            "SELECT author_user_id, approval_status FROM forum_posts WHERE post_id = ? LIMIT 1"
+        );
+        if (!$postCheckStmt) {
+            appdb_close($conn);
+            forumJsonResponse(500, ["success" => false, "message" => "Unable to load comments."]);
+        }
+        $postAuthorId = 0;
+        $postApprovalStatus = "approved";
+        appdb_stmt_bind_param($postCheckStmt, "i", $postId);
+        appdb_stmt_execute($postCheckStmt);
+        appdb_stmt_bind_result($postCheckStmt, $postAuthorId, $postApprovalStatus);
+        $postFound = appdb_stmt_fetch($postCheckStmt);
+        appdb_stmt_close($postCheckStmt);
+        if (
+            !$postFound ||
+            ((string) $postApprovalStatus !== "approved" && (int) $postAuthorId !== $viewerId && !$viewerIsAdmin) ||
+            ($viewerId > 0 && (int) $postAuthorId !== $viewerId && isChatBlockedBetween($conn, $viewerId, (int) $postAuthorId))
+        ) {
+            appdb_close($conn);
+            forumJsonResponse(404, ["success" => false, "message" => "Forum post not found."]);
+        }
+
+        $forumCommentBlockSql = $viewerId > 0 ? " AND " . sqlNotBlockedBetween("fc.author_user_id") : "";
         $stmt = appdb_prepare(
             $conn,
             "SELECT fc.comment_id, fc.post_id, fc.author_user_id, fc.attached_listing_id,
@@ -189,11 +260,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                     ) AS listing_image
              FROM forum_comments fc
              INNER JOIN users u ON u.user_id = fc.author_user_id
-             LEFT JOIN marketplace_listings l ON l.listing_id = fc.attached_listing_id
+             LEFT JOIN marketplace_listings l ON l.listing_id = fc.attached_listing_id AND l.approval_status = 'approved'
              LEFT JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id
              LEFT JOIN listing_conditions cond ON cond.condition_id = l.condition_id
              LEFT JOIN listing_categories c ON c.category_id = l.category_id
-             WHERE fc.post_id = ?
+             WHERE fc.post_id = ?{$forumCommentBlockSql}
              ORDER BY fc.created_at ASC, fc.comment_id ASC
              LIMIT 100"
         );
@@ -201,7 +272,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             appdb_close($conn);
             forumJsonResponse(500, ["success" => false, "message" => "Unable to load comments."]);
         }
-        appdb_stmt_bind_param($stmt, "i", $postId);
+        if ($viewerId > 0) {
+            appdb_stmt_bind_param($stmt, "iii", $postId, $viewerId, $viewerId);
+        } else {
+            appdb_stmt_bind_param($stmt, "i", $postId);
+        }
         if (!appdb_stmt_execute($stmt)) {
             appdb_stmt_close($stmt);
             appdb_close($conn);
@@ -215,16 +290,21 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                 $attached = null;
                 if ($row["attached_listing_id"] !== null && $row["listing_name"] !== null) {
                     $listingSellerId = (int) $row["listing_seller_id"];
-                    $attached = [
-                        "listingId" => (int) $row["attached_listing_id"],
-                        "name" => (string) $row["listing_name"],
-                        "price" => (float) $row["listing_price"],
-                        "transactionType" => (string) ($row["listing_tx_type"] ?? "Selling"),
-                        "condition" => (string) ($row["listing_condition"] ?? ""),
-                        "category" => (string) ($row["listing_category"] ?? ""),
-                        "image" => (string) ($row["listing_image"] ?: "images/no-image.jpg"),
-                        "isOwnListing" => $viewerId > 0 && $listingSellerId === $viewerId,
-                    ];
+                    $isListingSellerBlocked = $viewerId > 0
+                        && $listingSellerId !== $viewerId
+                        && isChatBlockedBetween($conn, $viewerId, $listingSellerId);
+                    if (!$isListingSellerBlocked) {
+                        $attached = [
+                            "listingId" => (int) $row["attached_listing_id"],
+                            "name" => (string) $row["listing_name"],
+                            "price" => (float) $row["listing_price"],
+                            "transactionType" => (string) ($row["listing_tx_type"] ?? "Selling"),
+                            "condition" => (string) ($row["listing_condition"] ?? ""),
+                            "category" => (string) ($row["listing_category"] ?? ""),
+                            "image" => (string) ($row["listing_image"] ?: "images/no-image.jpg"),
+                            "isOwnListing" => $viewerId > 0 && $listingSellerId === $viewerId,
+                        ];
+                    }
                 }
                 $authorId = (int) $row["author_user_id"];
                 $comments[] = [
@@ -236,7 +316,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                     "offerPrice" => $row["offer_price"] !== null ? (float) $row["offer_price"] : null,
                     "commentText" => (string) $row["comment_text"],
                     "imagePath" => $row["image_path"] ? (string) $row["image_path"] : null,
-                    "createdAt" => date("M j, Y · g:i A", strtotime((string) $row["created_at"])),
+                    "createdAt" => formatUtcTimestamp((string) $row["created_at"], "M j, Y · g:i A"),
                     "canDelete" => $viewerId > 0 && ($viewerId === $authorId || $viewerIsAdmin),
                     "attachedListing" => $attached,
                 ];
@@ -251,6 +331,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     // Default GET action: list forum posts
     $status = (string) ($_GET["status"] ?? "open");
     $category = trim((string) ($_GET["category"] ?? "all"));
+    $approvalStatusFilter = trim((string) ($_GET["approval_status"] ?? "all"));
     $search = trim((string) ($_GET["search"] ?? ""));
     $mineOnly = ((string) ($_GET["mine"] ?? "")) === "1";
     $page = filter_var($_GET["page"] ?? 1, FILTER_VALIDATE_INT);
@@ -258,9 +339,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 
     $allowedStatuses = ["open", "fulfilled", "closed", "all"];
     $allowedCategories = ["Books", "Uniforms", "Electronics", "School Supplies", "Others"];
+    $allowedApprovalStatuses = ["all", "pending", "approved", "rejected"];
     if (
         !in_array($status, $allowedStatuses, true) ||
         ($category !== "" && $category !== "all" && !in_array($category, $allowedCategories, true)) ||
+        !in_array($approvalStatusFilter, $allowedApprovalStatuses, true) ||
         $page === false ||
         $page < 1 ||
         strlen($search) > 300
@@ -276,6 +359,14 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $filters = [];
     $params = [];
     $types = "";
+    if (!$mineOnly) {
+        $filters[] = "fp.approval_status = 'approved'";
+        if ($viewerId > 0) {
+            $filters[] = sqlNotBlockedBetween("fp.author_user_id");
+            array_push($params, $viewerId, $viewerId);
+            $types .= "ii";
+        }
+    }
     if ($status !== "all") {
         $filters[] = "fp.status = ?";
         $params[] = $status;
@@ -290,6 +381,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $filters[] = "fp.author_user_id = ?";
         $params[] = $viewerId;
         $types .= "i";
+        if ($approvalStatusFilter !== "all") {
+            $filters[] = "fp.approval_status = ?";
+            $params[] = $approvalStatusFilter;
+            $types .= "s";
+        }
     }
     if ($search !== "") {
         $filters[] = "(LOWER(fp.title) LIKE LOWER(?) OR LOWER(fp.body) LIKE LOWER(?) OR LOWER(u.full_name) LIKE LOWER(?))";
@@ -323,14 +419,20 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $page = min($page, $totalPages);
     $offset = ($page - 1) * $perPage;
 
-    $queryParams = array_merge($params, [$perPage, $offset]);
-    $queryTypes = $types . "ii";
+    $commentCountSql = $viewerId > 0
+        ? "(SELECT COUNT(*) FROM forum_comments fc WHERE fc.post_id = fp.post_id AND " . sqlNotBlockedBetween("fc.author_user_id") . ") AS comment_count"
+        : "(SELECT COUNT(*) FROM forum_comments fc WHERE fc.post_id = fp.post_id) AS comment_count";
+    $queryParams = $viewerId > 0
+        ? array_merge([$viewerId, $viewerId], $params, [$perPage, $offset])
+        : array_merge($params, [$perPage, $offset]);
+    $queryTypes = ($viewerId > 0 ? "ii" : "") . $types . "ii";
     $stmt = appdb_prepare(
         $conn,
-        "SELECT fp.post_id, fp.author_user_id, fp.title, fp.body, fp.budget, fp.status, fp.created_at,
+        "SELECT fp.post_id, fp.author_user_id, fp.title, fp.body, fp.budget, fp.status,
+                fp.approval_status, fp.approval_note, fp.reviewed_at, fp.created_at,
                 u.full_name AS author_name, u.username AS author_username, u.avatar_path AS author_avatar,
                 c.name AS category_name, tt.name AS tx_type_name,
-                (SELECT COUNT(*) FROM forum_comments fc WHERE fc.post_id = fp.post_id) AS comment_count
+                {$commentCountSql}
          " . $fromSql . $whereSql . "
          ORDER BY (fp.status = 'open') DESC, fp.created_at DESC, fp.post_id DESC
          LIMIT ? OFFSET ?"
@@ -354,21 +456,29 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                 "body" => (string) $row["body"],
                 "budget" => $row["budget"] !== null ? (float) $row["budget"] : null,
                 "status" => (string) $row["status"],
+                "approvalStatus" => (string) ($row["approval_status"] ?? "approved"),
+                "approvalNote" => isset($row["approval_note"]) && $row["approval_note"] !== null && trim((string) $row["approval_note"]) !== ""
+                    ? (string) $row["approval_note"]
+                    : null,
+                "reviewedAt" => !empty($row["reviewed_at"])
+                    ? formatUtcTimestamp((string) $row["reviewed_at"], "M j, Y · g:i A")
+                    : null,
                 "category" => (string) $row["category_name"],
                 "transactionType" => (string) $row["tx_type_name"],
                 "authorName" => (string) $row["author_name"],
                 "authorUsername" => (string) $row["author_username"],
                 "authorAvatar" => $row["author_avatar"] ? (string) $row["author_avatar"] : null,
                 "commentCount" => (int) $row["comment_count"],
-                "createdAt" => date("M j, Y · g:i A", strtotime((string) $row["created_at"])),
+                "createdAt" => formatUtcTimestamp((string) $row["created_at"], "M j, Y · g:i A"),
+                "isAuthor" => $viewerId > 0 && $viewerId === $authorId,
                 "canManage" => $viewerId > 0 && ($viewerId === $authorId || $viewerIsAdmin),
             ];
         }
         appdb_free_result($res);
     }
     appdb_stmt_close($stmt);
-    appdb_close($conn);
-    forumJsonResponse(200, [
+
+    $responsePayload = [
         "success" => true,
         "posts" => $posts,
         "pagination" => [
@@ -377,7 +487,13 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             "total" => $total,
             "totalPages" => $totalPages,
         ],
-    ]);
+    ];
+    if ($mineOnly) {
+        $responsePayload["statusCounts"] = fetchAuthorForumApprovalCounts($conn, $viewerId);
+    }
+
+    appdb_close($conn);
+    forumJsonResponse(200, $responsePayload);
 }
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
@@ -436,24 +552,125 @@ if ($action === "create_post") {
 
     $stmt = appdb_prepare(
         $conn,
-        "INSERT INTO forum_posts (author_user_id, category_id, transaction_type_id, title, body, budget)
-         VALUES (?, ?, ?, ?, ?, ?)"
+        "INSERT INTO forum_posts (author_user_id, category_id, transaction_type_id, title, body, budget, approval_status)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending')"
     );
     if (!$stmt) {
         appdb_close($conn);
-        forumJsonResponse(500, ["success" => false, "message" => "Unable to publish forum post."]);
+        forumJsonResponse(500, ["success" => false, "message" => "Unable to submit forum post."]);
     }
     $budgetStr = $budget === null ? null : number_format($budget, 2, ".", "");
     appdb_stmt_bind_param($stmt, "iiisss", $viewerId, $categoryId, $txTypeId, $title, $body, $budgetStr);
     if (!appdb_stmt_execute($stmt)) {
         appdb_stmt_close($stmt);
         appdb_close($conn);
-        forumJsonResponse(500, ["success" => false, "message" => "Unable to publish forum post."]);
+        forumJsonResponse(500, ["success" => false, "message" => "Unable to submit forum post."]);
     }
     $postId = (int) appdb_insert_id($conn);
     appdb_stmt_close($stmt);
     appdb_close($conn);
-    forumJsonResponse(201, ["success" => true, "postId" => $postId, "message" => "Request posted to the forum."]);
+    forumJsonResponse(201, [
+        "success" => true,
+        "postId" => $postId,
+        "approvalStatus" => "pending",
+        "message" => "Your forum post has been submitted and is pending admin approval before appearing in the public forum."
+    ]);
+}
+
+if ($action === "update_post") {
+    $postId = filter_var($payload["post_id"] ?? null, FILTER_VALIDATE_INT);
+    $title = trim((string) ($payload["title"] ?? ""));
+    $body = trim((string) ($payload["body"] ?? ""));
+    $category = trim((string) ($payload["category"] ?? ""));
+    $transactionType = trim((string) ($payload["transaction_type"] ?? "Selling"));
+    $budgetRaw = trim((string) ($payload["budget"] ?? ""));
+
+    if ($postId === false || $postId < 1) {
+        appdb_close($conn);
+        forumJsonResponse(422, ["success" => false, "message" => "Invalid forum post."]);
+    }
+    if ($title === "" || mb_strlen($title, "UTF-8") > 150) {
+        appdb_close($conn);
+        forumJsonResponse(422, ["success" => false, "message" => "Enter a title up to 150 characters."]);
+    }
+    if ($body === "" || mb_strlen($body, "UTF-8") > 3000) {
+        appdb_close($conn);
+        forumJsonResponse(422, ["success" => false, "message" => "Describe what you are looking for (max 3000 characters)."]);
+    }
+
+    $budget = null;
+    if ($budgetRaw !== "") {
+        if (!is_numeric($budgetRaw) || (float) $budgetRaw < 0 || (float) $budgetRaw > 1000000) {
+            appdb_close($conn);
+            forumJsonResponse(422, ["success" => false, "message" => "Enter a valid budget amount."]);
+        }
+        $budget = round((float) $budgetRaw, 2);
+    }
+
+    $categoryId = forumResolveLookupId($conn, "listing_categories", "category_id", $category);
+    $txTypeId = forumResolveLookupId($conn, "transaction_types", "transaction_type_id", $transactionType);
+    if ($categoryId === null || $txTypeId === null) {
+        appdb_close($conn);
+        forumJsonResponse(422, ["success" => false, "message" => "Choose a valid category and transaction type."]);
+    }
+
+    $lookupStmt = appdb_prepare(
+        $conn,
+        "SELECT approval_status FROM forum_posts WHERE post_id = ? AND author_user_id = ? LIMIT 1"
+    );
+    if (!$lookupStmt) {
+        appdb_close($conn);
+        forumJsonResponse(500, ["success" => false, "message" => "Unable to update forum post."]);
+    }
+    $existingApprovalStatus = "approved";
+    appdb_stmt_bind_param($lookupStmt, "ii", $postId, $viewerId);
+    appdb_stmt_execute($lookupStmt);
+    appdb_stmt_bind_result($lookupStmt, $existingApprovalStatus);
+    $found = appdb_stmt_fetch($lookupStmt);
+    appdb_stmt_close($lookupStmt);
+
+    if (!$found) {
+        appdb_close($conn);
+        forumJsonResponse(404, ["success" => false, "message" => "Forum post not found or permission denied."]);
+    }
+
+    $resubmitted = (string) $existingApprovalStatus === "rejected";
+    $resultingStatus = $resubmitted ? "pending" : (string) $existingApprovalStatus;
+    $updateSql = $resubmitted
+        ? "UPDATE forum_posts
+           SET category_id = ?, transaction_type_id = ?, title = ?, body = ?, budget = ?,
+               approval_status = 'pending', approval_note = NULL, reviewed_by_user_id = NULL, reviewed_at = NULL
+           WHERE post_id = ? AND author_user_id = ?"
+        : "UPDATE forum_posts
+           SET category_id = ?, transaction_type_id = ?, title = ?, body = ?, budget = ?
+           WHERE post_id = ? AND author_user_id = ?";
+    $stmt = appdb_prepare($conn, $updateSql);
+    if (!$stmt) {
+        appdb_close($conn);
+        forumJsonResponse(500, ["success" => false, "message" => "Unable to update forum post."]);
+    }
+    $budgetStr = $budget === null ? null : number_format($budget, 2, ".", "");
+    appdb_stmt_bind_param($stmt, "iisssii", $categoryId, $txTypeId, $title, $body, $budgetStr, $postId, $viewerId);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        appdb_close($conn);
+        forumJsonResponse(500, ["success" => false, "message" => "Unable to update forum post."]);
+    }
+    appdb_stmt_close($stmt);
+    appdb_close($conn);
+
+    $msg = $resubmitted
+        ? "Forum post updated and resubmitted for admin approval."
+        : ($resultingStatus === "pending"
+            ? "Forum post updated. It is still pending admin approval."
+            : "Forum post updated.");
+    forumJsonResponse(200, [
+        "success" => true,
+        "postId" => (int) $postId,
+        "approvalStatus" => $resultingStatus,
+        "resubmitted" => $resubmitted,
+        "message" => $msg,
+    ]);
 }
 
 if ($action === "update_status") {
@@ -528,6 +745,40 @@ if ($action === "create_comment") {
         forumJsonResponse(422, ["success" => false, "message" => "Enter a comment or offer (max 2000 characters)."]);
     }
 
+    $postStmt = appdb_prepare(
+        $conn,
+        "SELECT author_user_id, title, status, approval_status FROM forum_posts WHERE post_id = ? LIMIT 1"
+    );
+    if (!$postStmt) {
+        appdb_close($conn);
+        forumJsonResponse(500, ["success" => false, "message" => "Unable to verify forum post."]);
+    }
+    $targetPostAuthorId = 0;
+    $targetPostTitle = "";
+    $targetPostStatus = "";
+    $targetApprovalStatus = "";
+    appdb_stmt_bind_param($postStmt, "i", $postId);
+    appdb_stmt_execute($postStmt);
+    appdb_stmt_bind_result($postStmt, $targetPostAuthorId, $targetPostTitle, $targetPostStatus, $targetApprovalStatus);
+    $targetPostFound = appdb_stmt_fetch($postStmt);
+    appdb_stmt_close($postStmt);
+    if (!$targetPostFound) {
+        appdb_close($conn);
+        forumJsonResponse(404, ["success" => false, "message" => "Forum post not found."]);
+    }
+    if ((string) $targetApprovalStatus !== "approved") {
+        appdb_close($conn);
+        forumJsonResponse(422, ["success" => false, "message" => "Comments are available once this forum post is approved."]);
+    }
+    if ((string) $targetPostStatus !== "open") {
+        appdb_close($conn);
+        forumJsonResponse(422, ["success" => false, "message" => "This forum post is no longer accepting new offers."]);
+    }
+    if ($viewerId !== (int) $targetPostAuthorId && isChatBlockedBetween($conn, $viewerId, (int) $targetPostAuthorId)) {
+        appdb_close($conn);
+        forumJsonResponse(403, ["success" => false, "message" => "You cannot comment on this forum post because one of you has blocked the other."]);
+    }
+
     $offerPriceStr = null;
     if ($offerPriceRaw !== "") {
         if (!is_numeric($offerPriceRaw) || (float) $offerPriceRaw < 0 || (float) $offerPriceRaw > 1000000) {
@@ -544,10 +795,10 @@ if ($action === "create_comment") {
             appdb_close($conn);
             forumJsonResponse(422, ["success" => false, "message" => "Invalid listing selected."]);
         }
-        // Verify the attached listing belongs to the commenting seller
+        // Verify the attached listing belongs to the commenting seller and is approved
         $ownStmt = appdb_prepare(
             $conn,
-            "SELECT listing_id FROM marketplace_listings WHERE listing_id = ? AND seller_user_id = ? LIMIT 1"
+            "SELECT listing_id FROM marketplace_listings WHERE listing_id = ? AND seller_user_id = ? AND approval_status = 'approved' LIMIT 1"
         );
         if (!$ownStmt) {
             appdb_close($conn);
@@ -560,7 +811,7 @@ if ($action === "create_comment") {
         appdb_stmt_close($ownStmt);
         if (!$ownsListing) {
             appdb_close($conn);
-            forumJsonResponse(403, ["success" => false, "message" => "You can only attach your own listings."]);
+            forumJsonResponse(403, ["success" => false, "message" => "You can only attach your own approved listings."]);
         }
         $attachedListingId = (int) $lid;
     }
@@ -595,6 +846,39 @@ if ($action === "create_comment") {
     }
     $commentId = (int) appdb_insert_id($conn);
     appdb_stmt_close($stmt);
+
+    if ((int) $targetPostAuthorId > 0 && (int) $targetPostAuthorId !== $viewerId) {
+        $authorName = trim((string) ($_SESSION["full_name"] ?? ""));
+        $authorUsername = trim((string) ($_SESSION["username"] ?? ""));
+        if ($authorName === "") {
+            $uStmt = appdb_prepare($conn, "SELECT full_name, username FROM users WHERE user_id = ? LIMIT 1");
+            if ($uStmt) {
+                appdb_stmt_bind_param($uStmt, "i", $viewerId);
+                if (appdb_stmt_execute($uStmt)) {
+                    appdb_stmt_bind_result($uStmt, $authorName, $authorUsername);
+                    appdb_stmt_fetch($uStmt);
+                }
+                appdb_stmt_close($uStmt);
+            }
+        }
+        $commenterName = $authorName !== "" ? $authorName : "An Iskolar";
+        $commenterLabel = $authorUsername !== "" ? "{$commenterName} (@{$authorUsername})" : $commenterName;
+        $snippet = mb_strlen($commentText, "UTF-8") > 110
+            ? mb_substr($commentText, 0, 107, "UTF-8") . "..."
+            : $commentText;
+        $safePostTitle = trim((string) $targetPostTitle) !== "" ? (string) $targetPostTitle : "your forum post";
+        $hasOffer = $offerPriceStr !== null || $attachedListingId !== null;
+        $offerNote = $offerPriceStr !== null ? " (Offer: ₱" . number_format((float) $offerPriceStr, 2) . ")" : "";
+        createUserNotification(
+            $conn,
+            (int) $targetPostAuthorId,
+            "forum_comment",
+            $hasOffer ? "New Offer on Your Forum Post" : "New Comment on Your Forum Post",
+            "{$commenterLabel} posted on \"{$safePostTitle}\"{$offerNote}: \"{$snippet}\"",
+            "my_forum_posts.php"
+        );
+    }
+
     appdb_close($conn);
     forumJsonResponse(201, [
         "success" => true,

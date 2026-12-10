@@ -7,7 +7,7 @@
     <link rel="icon" type="image/png" href="images/iskofinds-logo.png">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-    <link rel="stylesheet" href="assets/css/custom.css?v=27">
+    <link rel="stylesheet" href="assets/css/custom.css?v=33">
 </head>
 <body class="admin-panel-body">
 
@@ -25,14 +25,30 @@
             </div>
         </div>
 
+        <?php
+            $pendingListingsCount = (int) ($stats["listings"]["pending"] ?? 0);
+            $pendingForumCount = (int) ($stats["forum_posts"]["pending"] ?? 0);
+        ?>
         <nav class="admin-nav">
             <button type="button" class="admin-nav-link active" data-admin-section="overview">
                 <i class="bi bi-speedometer2"></i>
                 <span>Dashboard</span>
             </button>
+            <button type="button" class="admin-nav-link" data-admin-section="approvals">
+                <i class="bi bi-patch-check-fill"></i>
+                <span class="flex-grow-1">Listing Approvals</span>
+                <span class="badge rounded-pill text-bg-warning text-dark <?= $pendingListingsCount > 0 ? "" : "d-none" ?>"
+                      id="adminPendingApprovalsBadge"><?= $pendingListingsCount ?></span>
+            </button>
+            <button type="button" class="admin-nav-link" data-admin-section="forum_approvals">
+                <i class="bi bi-megaphone-fill"></i>
+                <span class="flex-grow-1">Forum Approvals</span>
+                <span class="badge rounded-pill text-bg-warning text-dark <?= $pendingForumCount > 0 ? "" : "d-none" ?>"
+                      id="adminPendingForumBadge"><?= $pendingForumCount ?></span>
+            </button>
             <button type="button" class="admin-nav-link" data-admin-section="listings">
                 <i class="bi bi-bag-check-fill"></i>
-                <span>Products &amp; Listings</span>
+                <span>Listings</span>
             </button>
             <button type="button" class="admin-nav-link" data-admin-section="categories">
                 <i class="bi bi-tags-fill"></i>
@@ -120,10 +136,10 @@
                                 <i class="bi bi-bag-fill"></i>
                             </div>
                             <div>
-                                <div class="admin-stat-label">Active Listings</div>
-                                <div class="admin-stat-value" id="statListingsTotal"><?= (int) ($stats["listings"]["total"] ?? 0) ?></div>
+                                <div class="admin-stat-label">Live Approved Listings</div>
+                                <div class="admin-stat-value" id="statListingsTotal"><?= (int) ($stats["listings"]["approved"] ?? $stats["listings"]["total"] ?? 0) ?></div>
                                 <div class="admin-stat-sub" id="statListingsSub">
-                                    Catalog value: &#8369;<?= number_format((float) ($stats["listings"]["total_value"] ?? 0), 2) ?>
+                                    <?= $pendingListingsCount ?> pending &middot; &#8369;<?= number_format((float) ($stats["listings"]["total_value"] ?? 0), 2) ?>
                                 </div>
                             </div>
                         </div>
@@ -152,13 +168,57 @@
                             <div>
                                 <div class="admin-stat-label">Pending Attention</div>
                                 <div class="admin-stat-value" id="statPendingTotal">
-                                    <?= (int) (($stats["moderation"]["pending_reports"] ?? 0) + ($stats["moderation"]["pending_chat_flags"] ?? 0)) ?>
+                                    <?= (int) ($pendingListingsCount + $pendingForumCount + ($stats["moderation"]["pending_reports"] ?? 0) + ($stats["moderation"]["pending_chat_flags"] ?? 0)) ?>
                                 </div>
                                 <div class="admin-stat-sub" id="statPendingSub">
-                                    <?= (int) ($stats["moderation"]["pending_reports"] ?? 0) ?> reports &middot; <?= (int) ($stats["inquiries"]["total"] ?? 0) ?> inquiries
+                                    <?= $pendingListingsCount ?> listings &middot; <?= $pendingForumCount ?> forum &middot; <?= (int) ($stats["moderation"]["pending_reports"] ?? 0) ?> reports &middot; <?= (int) ($stats["moderation"]["pending_chat_flags"] ?? 0) ?> flags
                                 </div>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <div id="adminPendingApprovalBanner"
+                     class="admin-approval-callout mb-3 <?= $pendingListingsCount > 0 ? "" : "d-none" ?>">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <span class="admin-approval-callout__icon" aria-hidden="true">
+                                <i class="bi bi-hourglass-split"></i>
+                            </span>
+                            <div>
+                                <div class="fw-bold" id="adminPendingApprovalBannerTitle">
+                                    <?= $pendingListingsCount ?> new listing<?= $pendingListingsCount === 1 ? "" : "s" ?> awaiting approval
+                                </div>
+                                <div class="small text-muted">
+                                    New student listings remain hidden from the public marketplace until reviewed and approved.
+                                </div>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-pup fw-semibold" data-jump-section="approvals">
+                            <i class="bi bi-patch-check me-1"></i> Review Listings
+                        </button>
+                    </div>
+                </div>
+
+                <div id="adminPendingForumBanner"
+                     class="admin-approval-callout mb-4 <?= $pendingForumCount > 0 ? "" : "d-none" ?>">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <span class="admin-approval-callout__icon" aria-hidden="true">
+                                <i class="bi bi-megaphone-fill"></i>
+                            </span>
+                            <div>
+                                <div class="fw-bold" id="adminPendingForumBannerTitle">
+                                    <?= $pendingForumCount ?> new forum post<?= $pendingForumCount === 1 ? "" : "s" ?> awaiting approval
+                                </div>
+                                <div class="small text-muted">
+                                    New Looking For forum posts stay hidden from the public forum until approved by an administrator.
+                                </div>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-pup fw-semibold" data-jump-section="forum_approvals">
+                            <i class="bi bi-megaphone me-1"></i> Review Forum Posts
+                        </button>
                     </div>
                 </div>
 
@@ -174,7 +234,7 @@
                                     <thead>
                                         <tr>
                                             <th>Item</th>
-                                            <th>Category</th>
+                                            <th>Status</th>
                                             <th>Price</th>
                                             <th>Seller</th>
                                         </tr>
@@ -183,10 +243,18 @@
                                         <?php if (empty($recent["listings"])): ?>
                                             <tr><td colspan="4" class="text-muted text-center py-3">No listings yet.</td></tr>
                                         <?php else: ?>
-                                            <?php foreach ($recent["listings"] as $item): ?>
+                                            <?php foreach ($recent["listings"] as $item):
+                                                $recentStatus = (string) ($item["approval_status"] ?? "approved");
+                                                $recentBadgeClass = $recentStatus === "pending"
+                                                    ? "text-bg-warning text-dark"
+                                                    : ($recentStatus === "rejected" ? "text-bg-danger" : "text-bg-success");
+                                            ?>
                                                 <tr>
-                                                    <td class="fw-semibold"><?= htmlspecialchars((string) $item["name"]) ?></td>
-                                                    <td><span class="badge text-bg-light border"><?= htmlspecialchars((string) $item["category"]) ?></span></td>
+                                                    <td>
+                                                        <div class="fw-semibold"><?= htmlspecialchars((string) $item["name"]) ?></div>
+                                                        <span class="small text-muted"><?= htmlspecialchars((string) $item["category"]) ?></span>
+                                                    </td>
+                                                    <td><span class="badge <?= $recentBadgeClass ?> text-capitalize"><?= htmlspecialchars($recentStatus) ?></span></td>
                                                     <td>&#8369;<?= number_format((float) $item["price"], 2) ?></td>
                                                     <td>@<?= htmlspecialchars((string) $item["seller_username"]) ?></td>
                                                 </tr>
@@ -235,19 +303,81 @@
                 </div>
             </section>
 
-            <!-- LISTINGS SECTION -->
-            <section class="admin-section d-none" data-section-panel="listings">
+            <!-- LISTING APPROVALS SECTION -->
+            <section class="admin-section d-none" data-section-panel="approvals">
                 <div class="admin-card">
                     <div class="admin-card-header flex-wrap gap-2">
-                        <div class="d-flex flex-wrap gap-2 flex-grow-1">
-                            <input type="search" class="form-control form-control-sm" id="listingSearchInput" placeholder="Search item, description, seller..." style="max-width: 260px;">
-                            <select class="form-select form-select-sm" id="listingCategoryFilter" style="max-width: 170px;">
+                        <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+                            <div class="btn-group btn-group-sm" id="approvalStatusTabs" role="group" aria-label="Approval status filter">
+                                <button type="button" class="btn btn-pup active" data-approval-tab="pending">Pending</button>
+                                <button type="button" class="btn btn-outline-secondary" data-approval-tab="rejected">Rejected</button>
+                                <button type="button" class="btn btn-outline-secondary" data-approval-tab="approved">Approved</button>
+                                <button type="button" class="btn btn-outline-secondary" data-approval-tab="all">All</button>
+                            </div>
+                            <input type="search" class="form-control form-control-sm" id="approvalSearchInput" placeholder="Search item, description, seller..." style="max-width: 240px;">
+                            <select class="form-select form-select-sm" id="approvalCategoryFilter" style="max-width: 160px;">
                                 <option value="all">All Categories</option>
                                 <?php foreach ($categories as $cat): ?>
                                     <option value="<?= htmlspecialchars($cat) ?>"><?= htmlspecialchars($cat) ?></option>
                                 <?php endforeach; ?>
                             </select>
-                            <select class="form-select form-select-sm" id="listingTypeFilter" style="max-width: 150px;">
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="refreshApprovalsBtn">
+                            <i class="bi bi-arrow-clockwise"></i> Refresh
+                        </button>
+                    </div>
+                    <div class="p-3" id="adminApprovalsList"></div>
+                    <div class="admin-card-footer" id="adminApprovalsPagination"></div>
+                </div>
+            </section>
+
+            <!-- FORUM POST APPROVALS SECTION -->
+            <section class="admin-section d-none" data-section-panel="forum_approvals">
+                <div class="admin-card">
+                    <div class="admin-card-header flex-wrap gap-2">
+                        <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+                            <div class="btn-group btn-group-sm" id="forumApprovalStatusTabs" role="group" aria-label="Forum approval status filter">
+                                <button type="button" class="btn btn-pup active" data-forum-approval-tab="pending">Pending</button>
+                                <button type="button" class="btn btn-outline-secondary" data-forum-approval-tab="rejected">Rejected</button>
+                                <button type="button" class="btn btn-outline-secondary" data-forum-approval-tab="approved">Approved</button>
+                                <button type="button" class="btn btn-outline-secondary" data-forum-approval-tab="all">All</button>
+                            </div>
+                            <input type="search" class="form-control form-control-sm" id="forumApprovalSearchInput" placeholder="Search title, details, author..." style="max-width: 240px;">
+                            <select class="form-select form-select-sm" id="forumApprovalCategoryFilter" style="max-width: 160px;">
+                                <option value="all">All Categories</option>
+                                <?php foreach ($categories as $cat): ?>
+                                    <option value="<?= htmlspecialchars($cat) ?>"><?= htmlspecialchars($cat) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="refreshForumApprovalsBtn">
+                            <i class="bi bi-arrow-clockwise"></i> Refresh
+                        </button>
+                    </div>
+                    <div class="p-3" id="adminForumApprovalsList"></div>
+                    <div class="admin-card-footer" id="adminForumApprovalsPagination"></div>
+                </div>
+            </section>
+
+            <!-- LISTINGS SECTION -->
+            <section class="admin-section d-none" data-section-panel="listings">
+                <div class="admin-card">
+                    <div class="admin-card-header flex-wrap gap-2">
+                        <div class="d-flex flex-wrap gap-2 flex-grow-1">
+                            <input type="search" class="form-control form-control-sm" id="listingSearchInput" placeholder="Search item, description, seller..." style="max-width: 240px;">
+                            <select class="form-select form-select-sm" id="listingApprovalFilter" style="max-width: 165px;">
+                                <option value="all">All Approval Statuses</option>
+                                <option value="pending">Pending Approval</option>
+                                <option value="approved">Approved</option>
+                                <option value="rejected">Rejected</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="listingCategoryFilter" style="max-width: 160px;">
+                                <option value="all">All Categories</option>
+                                <?php foreach ($categories as $cat): ?>
+                                    <option value="<?= htmlspecialchars($cat) ?>"><?= htmlspecialchars($cat) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <select class="form-select form-select-sm" id="listingTypeFilter" style="max-width: 145px;">
                                 <option value="all">All Types</option>
                                 <?php foreach ($transactionTypes as $type): ?>
                                     <option value="<?= htmlspecialchars($type) ?>"><?= htmlspecialchars($type) ?></option>
@@ -268,6 +398,7 @@
                                     <th>Type / Cond.</th>
                                     <th>Price</th>
                                     <th>Seller</th>
+                                    <th>Approval</th>
                                     <th class="text-end">Actions</th>
                                 </tr>
                             </thead>
@@ -438,6 +569,7 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
+                    <div id="userFormError" class="alert alert-danger py-2 px-3 small d-none mb-3" role="alert"></div>
                     <input type="hidden" id="userFormId" value="">
                     <div class="mb-3">
                         <label class="form-label small fw-semibold" for="userFormFullName">Full Name</label>
@@ -446,7 +578,15 @@
                     <div class="row g-2 mb-3">
                         <div class="col-sm-6">
                             <label class="form-label small fw-semibold" for="userFormEmail">Email</label>
-                            <input type="email" class="form-control" id="userFormEmail" maxlength="100" required>
+                            <input type="email"
+                                   class="form-control"
+                                   id="userFormEmail"
+                                   maxlength="100"
+                                   placeholder="name@iskolarngbayan.pup.edu.ph"
+                                   pattern="[^@\s]+@iskolarngbayan\.pup\.edu\.ph"
+                                   title="Must end with @iskolarngbayan.pup.edu.ph"
+                                   required>
+                            <div class="form-text small">Must end with <strong>@iskolarngbayan.pup.edu.ph</strong></div>
                         </div>
                         <div class="col-sm-6">
                             <label class="form-label small fw-semibold" for="userFormUsername">Username</label>
@@ -547,6 +687,20 @@
                             </select>
                         </div>
                     </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold" for="listingFormApprovalStatus">Approval Status</label>
+                            <select class="form-select" id="listingFormApprovalStatus">
+                                <option value="approved">Approved (Live)</option>
+                                <option value="pending">Pending Approval</option>
+                                <option value="rejected">Rejected</option>
+                            </select>
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label small fw-semibold" for="listingFormApprovalNote">Review / Rejection Note <span class="text-muted fw-normal">(optional)</span></label>
+                            <input type="text" class="form-control" id="listingFormApprovalNote" maxlength="500" placeholder="Shown to seller if rejected...">
+                        </div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold" for="listingFormImage">Image Path</label>
                         <input type="text" class="form-control" id="listingFormImage" placeholder="images/iskofinds-logo.png">
@@ -566,6 +720,7 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="assets/js/admin.js?v=2"></script>
+<script src="assets/js/dialogs.js?v=1"></script>
+<script src="assets/js/admin.js?v=9"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@
     }
 
     const isAuthenticated = app.dataset.authenticated === "true";
+    const isMinePage = app.dataset.mode === "mine";
     const csrfToken = app.dataset.csrfToken || "";
     const postsContainer = document.getElementById("forumPostsContainer");
     const statusEl = document.getElementById("forumStatus");
@@ -12,6 +13,7 @@
     const categoryFilter = document.getElementById("forumCategoryFilter");
     const statusFilter = document.getElementById("forumStatusFilter");
     const mineToggle = document.getElementById("forumMineToggle");
+    const approvalFilterBar = document.getElementById("myForumFilterBar");
     const paginationNav = document.getElementById("forumPagination");
     const prevBtn = document.getElementById("forumPrevBtn");
     const nextBtn = document.getElementById("forumNextBtn");
@@ -19,9 +21,15 @@
     const createForm = document.getElementById("createForumPostForm");
     const createModalEl = document.getElementById("createForumPostModal");
     const createStatusEl = document.getElementById("forumPostSubmitStatus");
+    const editForm = document.getElementById("editForumPostForm");
+    const editModalEl = document.getElementById("editForumPostModal");
+    const editStatusEl = document.getElementById("editForumPostSubmitStatus");
+    const editRejectionNotice = document.getElementById("editForumPostRejectionNotice");
+    const editSubmitBtn = document.getElementById("editForumPostSubmitBtn");
 
     let currentPage = 1;
     let totalPages = 1;
+    let activeApprovalFilter = "all";
     let searchTimer = null;
     let myListingsCache = null;
 
@@ -56,6 +64,65 @@
         }
         createStatusEl.textContent = message;
         createStatusEl.className = `alert alert-${type} mt-3 mb-0`;
+    }
+
+    function setEditModalStatus(message, type = "info") {
+        if (!editStatusEl) {
+            return;
+        }
+        if (!message) {
+            editStatusEl.textContent = "";
+            editStatusEl.className = "alert d-none mt-3 mb-0";
+            return;
+        }
+        editStatusEl.textContent = message;
+        editStatusEl.className = `alert alert-${type} mt-3 mb-0`;
+    }
+
+    function updateApprovalCountBadges(counts) {
+        if (!counts || !approvalFilterBar) {
+            return;
+        }
+        ["all", "pending", "approved", "rejected"].forEach((key) => {
+            const badge = approvalFilterBar.querySelector(`[data-forum-status-count="${key}"]`);
+            if (badge) {
+                badge.textContent = String(Number(counts[key] || 0));
+            }
+        });
+    }
+
+    function openEditPostModal(post) {
+        if (!editForm || !editModalEl) {
+            return;
+        }
+        document.getElementById("editForumPostId").value = String(post.postId);
+        document.getElementById("editForumPostTitle").value = post.title || "";
+        document.getElementById("editForumPostCategory").value = post.category || "Books";
+        document.getElementById("editForumPostTxType").value = post.transactionType || "Selling";
+        document.getElementById("editForumPostBudget").value = post.budget !== null && post.budget !== undefined
+            ? String(post.budget)
+            : "";
+        document.getElementById("editForumPostBody").value = post.body || "";
+
+        const isRejected = post.approvalStatus === "rejected";
+        if (editRejectionNotice) {
+            if (isRejected) {
+                editRejectionNotice.textContent = post.approvalNote
+                    ? `Rejected by admin: ${post.approvalNote} — Save your changes to resubmit for approval.`
+                    : "This forum post was rejected. Save your changes to resubmit it for admin approval.";
+                editRejectionNotice.classList.remove("d-none");
+            } else {
+                editRejectionNotice.textContent = "";
+                editRejectionNotice.classList.add("d-none");
+            }
+        }
+        if (editSubmitBtn) {
+            editSubmitBtn.innerHTML = isRejected
+                ? '<i class="bi bi-send-check me-1"></i> Save &amp; Resubmit'
+                : '<i class="bi bi-check-lg me-1"></i> Save Changes';
+        }
+        setEditModalStatus("");
+        bootstrap.Modal.getOrCreateInstance(editModalEl).show();
     }
 
     async function forumFetchJson(url, options = {}) {
@@ -142,7 +209,7 @@
         }
 
         const viewLink = document.createElement("a");
-        viewLink.href = `products.php?search=${encodeURIComponent(listing.name)}`;
+        viewLink.href = `listings.php?search=${encodeURIComponent(listing.name)}`;
         viewLink.className = "btn btn-sm btn-outline-pup";
         viewLink.textContent = "View";
         actions.append(viewLink);
@@ -186,7 +253,14 @@
             delBtn.className = "btn btn-sm btn-link text-danger p-0 text-decoration-none";
             delBtn.textContent = "Delete";
             delBtn.addEventListener("click", async () => {
-                if (!window.confirm("Delete this comment?")) {
+                const confirmed = await window.IskoFindsDialog.confirm({
+                    title: "Delete Comment",
+                    message: "Are you sure you want to delete this comment?",
+                    confirmText: "Delete",
+                    variant: "danger",
+                    icon: "bi-trash3-fill"
+                });
+                if (!confirmed) {
                     return;
                 }
                 delBtn.disabled = true;
@@ -452,10 +526,26 @@
         const badges = document.createElement("div");
         badges.className = "forum-post-badges mb-2";
 
-        const statusPill = document.createElement("span");
-        statusPill.className = `forum-status-pill forum-status-${post.status}`;
-        statusPill.textContent = post.status;
-        badges.append(statusPill);
+        const approvalStatus = post.approvalStatus || "approved";
+        const showApprovalBadge = isMinePage || Boolean(mineToggle?.checked) || approvalStatus !== "approved";
+        if (showApprovalBadge) {
+            const approvalMeta = {
+                pending: { cls: "listing-approval-badge--pending", icon: "bi-hourglass-split", label: "Pending Approval" },
+                approved: { cls: "listing-approval-badge--approved", icon: "bi-check-circle-fill", label: "Approved · Live" },
+                rejected: { cls: "listing-approval-badge--rejected", icon: "bi-x-circle-fill", label: "Rejected" }
+            }[approvalStatus] || { cls: "listing-approval-badge--approved", icon: "bi-check-circle-fill", label: "Approved" };
+            const approvalBadge = document.createElement("span");
+            approvalBadge.className = `listing-approval-badge ${approvalMeta.cls}`;
+            approvalBadge.innerHTML = `<i class="bi ${approvalMeta.icon}" aria-hidden="true"></i> ${approvalMeta.label}`;
+            badges.append(approvalBadge);
+        }
+
+        if (approvalStatus === "approved") {
+            const statusPill = document.createElement("span");
+            statusPill.className = `forum-status-pill forum-status-${post.status}`;
+            statusPill.textContent = post.status;
+            badges.append(statusPill);
+        }
 
         const catBadge = document.createElement("span");
         catBadge.className = "badge bg-light text-dark border";
@@ -489,39 +579,61 @@
             const manageWrap = document.createElement("div");
             manageWrap.className = "d-flex flex-wrap gap-1";
 
-            const toggleStatusBtn = document.createElement("button");
-            toggleStatusBtn.type = "button";
-            toggleStatusBtn.className = "btn btn-sm btn-outline-pup";
-            const nextStatus = post.status === "open" ? "fulfilled" : "open";
-            toggleStatusBtn.textContent = post.status === "open" ? "Mark Fulfilled" : "Reopen";
-            toggleStatusBtn.addEventListener("click", async () => {
-                toggleStatusBtn.disabled = true;
-                try {
-                    await forumFetchJson("api/forum.php", {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "X-CSRF-Token": csrfToken
-                        },
-                        body: JSON.stringify({
-                            action: "update_status",
-                            post_id: post.postId,
-                            status: nextStatus
-                        })
-                    });
-                    await loadPosts(currentPage);
-                } catch (err) {
-                    setBanner(err instanceof Error ? err.message : "Unable to update status.", "danger");
-                    toggleStatusBtn.disabled = false;
-                }
-            });
+            if (post.isAuthor && editForm) {
+                const editBtn = document.createElement("button");
+                editBtn.type = "button";
+                editBtn.className = approvalStatus === "rejected"
+                    ? "btn btn-sm btn-pup"
+                    : "btn btn-sm btn-outline-pup";
+                editBtn.textContent = approvalStatus === "rejected" ? "Edit & Resubmit" : "Edit";
+                editBtn.addEventListener("click", () => openEditPostModal(post));
+                manageWrap.append(editBtn);
+            }
+
+            if (approvalStatus === "approved") {
+                const toggleStatusBtn = document.createElement("button");
+                toggleStatusBtn.type = "button";
+                toggleStatusBtn.className = "btn btn-sm btn-outline-pup";
+                const nextStatus = post.status === "open" ? "fulfilled" : "open";
+                toggleStatusBtn.textContent = post.status === "open" ? "Mark Fulfilled" : "Reopen";
+                toggleStatusBtn.addEventListener("click", async () => {
+                    toggleStatusBtn.disabled = true;
+                    try {
+                        await forumFetchJson("api/forum.php", {
+                            method: "POST",
+                            headers: {
+                                "Content-Type": "application/json",
+                                "X-CSRF-Token": csrfToken
+                            },
+                            body: JSON.stringify({
+                                action: "update_status",
+                                post_id: post.postId,
+                                status: nextStatus
+                            })
+                        });
+                        await loadPosts(currentPage);
+                    } catch (err) {
+                        setBanner(err instanceof Error ? err.message : "Unable to update status.", "danger");
+                        toggleStatusBtn.disabled = false;
+                    }
+                });
+                manageWrap.append(toggleStatusBtn);
+            }
 
             const deleteBtn = document.createElement("button");
             deleteBtn.type = "button";
             deleteBtn.className = "btn btn-sm btn-outline-danger";
             deleteBtn.textContent = "Delete";
             deleteBtn.addEventListener("click", async () => {
-                if (!window.confirm(`Delete "${post.title}"?`)) {
+                const confirmed = await window.IskoFindsDialog.confirm({
+                    title: "Delete Forum Post",
+                    message: `Delete "${post.title}"?`,
+                    detail: "All replies on this request will also be permanently removed.",
+                    confirmText: "Delete Post",
+                    variant: "danger",
+                    icon: "bi-trash3-fill"
+                });
+                if (!confirmed) {
                     return;
                 }
                 deleteBtn.disabled = true;
@@ -544,13 +656,33 @@
                 }
             });
 
-            manageWrap.append(toggleStatusBtn, deleteBtn);
+            manageWrap.append(deleteBtn);
             header.append(manageWrap);
         }
 
         const body = document.createElement("p");
         body.className = "forum-post-body";
         body.textContent = post.body;
+
+        card.append(header, body);
+
+        if (approvalStatus === "pending") {
+            const pendingNote = document.createElement("p");
+            pendingNote.className = "listing-status-note listing-status-note--pending mb-0";
+            pendingNote.textContent = "Waiting for admin approval before appearing in the public forum.";
+            card.append(pendingNote);
+            return card;
+        }
+
+        if (approvalStatus === "rejected") {
+            const rejectionNote = document.createElement("p");
+            rejectionNote.className = "listing-status-note listing-status-note--rejected mb-0";
+            rejectionNote.textContent = post.approvalNote
+                ? `Admin note: ${post.approvalNote}`
+                : "This post was not approved. Edit and save to resubmit for review.";
+            card.append(rejectionNote);
+            return card;
+        }
 
         const footer = document.createElement("div");
         footer.className = "forum-post-footer";
@@ -574,7 +706,7 @@
         });
 
         footer.append(commentsBtn);
-        card.append(header, body, footer, commentsPanel);
+        card.append(footer, commentsPanel);
         return card;
     }
 
@@ -582,13 +714,16 @@
         setBanner("Loading forum requests…", "info");
         const params = new URLSearchParams({
             action: "list",
-            status: statusFilter?.value || "open",
+            status: statusFilter?.value || (isMinePage ? "all" : "open"),
             category: categoryFilter?.value || "all",
             search: searchInput?.value.trim() || "",
             page: String(page)
         });
-        if (mineToggle?.checked) {
+        if (isMinePage || mineToggle?.checked) {
             params.set("mine", "1");
+            if (isMinePage && activeApprovalFilter !== "all") {
+                params.set("approval_status", activeApprovalFilter);
+            }
         }
 
         try {
@@ -597,13 +732,22 @@
             });
             currentPage = Number(data.pagination.page);
             totalPages = Number(data.pagination.totalPages);
+            updateApprovalCountBadges(data.statusCounts);
             const posts = Array.isArray(data.posts) ? data.posts : [];
 
             postsContainer.replaceChildren(...posts.map(renderPostCard));
             if (posts.length === 0) {
                 const empty = document.createElement("div");
                 empty.className = "text-center py-5 text-muted";
-                empty.innerHTML = '<i class="bi bi-megaphone fs-1 d-block mb-2"></i><p class="mb-0">No matching "Looking For" requests yet.</p>';
+                const emptyText = isMinePage
+                    ? ({
+                        all: "You have not submitted any forum posts yet.",
+                        pending: "No forum posts are pending approval right now.",
+                        approved: "No approved forum posts yet.",
+                        rejected: "No rejected forum posts."
+                    }[activeApprovalFilter] || "No matching forum posts.")
+                    : 'No matching "Looking For" requests yet.';
+                empty.innerHTML = `<i class="bi bi-megaphone fs-1 d-block mb-2"></i><p class="mb-0">${emptyText}</p>`;
                 postsContainer.append(empty);
             }
 
@@ -624,6 +768,24 @@
         }
     }
 
+    approvalFilterBar?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-forum-approval-filter]");
+        if (!btn) {
+            return;
+        }
+        const nextFilter = btn.dataset.forumApprovalFilter || "all";
+        if (nextFilter === activeApprovalFilter) {
+            return;
+        }
+        activeApprovalFilter = nextFilter;
+        approvalFilterBar.querySelectorAll("[data-forum-approval-filter]").forEach((pill) => {
+            const active = pill.dataset.forumApprovalFilter === activeApprovalFilter;
+            pill.classList.toggle("active", active);
+            pill.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        loadPosts(1);
+    });
+
     createForm?.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!createForm.reportValidity()) {
@@ -631,11 +793,11 @@
         }
         const submitBtn = createForm.querySelector('button[type="submit"]');
         submitBtn.disabled = true;
-        setModalStatus("Publishing your request…", "info");
+        setModalStatus("Submitting your request for admin approval…", "info");
 
         const formData = new FormData(createForm);
         try {
-            await forumFetchJson("api/forum.php", {
+            const result = await forumFetchJson("api/forum.php", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -653,9 +815,60 @@
             bootstrap.Modal.getInstance(createModalEl)?.hide();
             createForm.reset();
             setModalStatus("");
-            await loadPosts(1, "Your request has been posted to the forum!");
+
+            if (isMinePage) {
+                if (activeApprovalFilter === "approved" || activeApprovalFilter === "rejected") {
+                    activeApprovalFilter = "all";
+                    approvalFilterBar?.querySelectorAll("[data-forum-approval-filter]").forEach((pill) => {
+                        const active = pill.dataset.forumApprovalFilter === "all";
+                        pill.classList.toggle("active", active);
+                        pill.setAttribute("aria-selected", active ? "true" : "false");
+                    });
+                }
+                await loadPosts(1, result.message || "Your forum post has been submitted for admin approval.");
+            } else {
+                window.location.href = "my_forum_posts.php?submitted=1";
+            }
         } catch (err) {
-            setModalStatus(err instanceof Error ? err.message : "Unable to publish request.", "danger");
+            setModalStatus(err instanceof Error ? err.message : "Unable to submit request.", "danger");
+        } finally {
+            submitBtn.disabled = false;
+        }
+    });
+
+    editForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!editForm.reportValidity()) {
+            return;
+        }
+        const submitBtn = editForm.querySelector('button[type="submit"]');
+        submitBtn.disabled = true;
+        setEditModalStatus("Saving changes…", "info");
+
+        const formData = new FormData(editForm);
+        try {
+            const result = await forumFetchJson("api/forum.php", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrfToken
+                },
+                body: JSON.stringify({
+                    action: "update_post",
+                    post_id: Number(formData.get("post_id")),
+                    title: formData.get("title"),
+                    category: formData.get("category"),
+                    transaction_type: formData.get("transaction_type"),
+                    budget: formData.get("budget"),
+                    body: formData.get("body")
+                })
+            });
+            bootstrap.Modal.getInstance(editModalEl)?.hide();
+            editForm.reset();
+            setEditModalStatus("");
+            await loadPosts(currentPage, result.message || "Forum post updated.");
+        } catch (err) {
+            setEditModalStatus(err instanceof Error ? err.message : "Unable to update forum post.", "danger");
         } finally {
             submitBtn.disabled = false;
         }
@@ -671,5 +884,17 @@
     prevBtn?.addEventListener("click", () => { if (currentPage > 1) loadPosts(currentPage - 1); });
     nextBtn?.addEventListener("click", () => { if (currentPage < totalPages) loadPosts(currentPage + 1); });
 
-    loadPosts(1);
+    let initialBanner = "";
+    if (isMinePage) {
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get("submitted") === "1") {
+            initialBanner = "Your forum post has been submitted for admin approval! It will appear in the public forum once approved.";
+            urlParams.delete("submitted");
+            const nextQuery = urlParams.toString();
+            const cleanUrl = window.location.pathname + (nextQuery ? `?${nextQuery}` : "") + window.location.hash;
+            window.history.replaceState({}, "", cleanUrl);
+        }
+    }
+
+    loadPosts(1, initialBanner);
 })();

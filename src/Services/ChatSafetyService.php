@@ -5,32 +5,100 @@ declare(strict_types=1);
  * Provides chat user-blocking lookups and keyword/profanity auto-flagging.
  */
 
-function chatProfanityRules(): array
+require_once __DIR__ . "/../../config/datetime.php";
+
+function defaultChatProfanityRules(): array
 {
     return [
         "high" => [
             "putangina",
             "putang ina",
+            "putanginamo",
+            "putang ina mo",
             "tangina",
+            "tang ina",
+            "tanginamo",
+            "tangina mo",
+            "kingina",
+            "king ina",
             "pota",
             "puta",
+            "punyeta",
+            "pakingshet",
+            "hayop ka",
+            "mamatay ka na",
             "fuck",
             "fucker",
+            "fucking",
             "motherfucker",
+            "stfu",
+            "cunt",
             "kill yourself",
             "kys",
+            "go die",
+            "rape",
             "nigger",
+            "nigga",
             "faggot",
+            "retard",
+            "shabu",
+            "marijuana",
+            "weed",
+            "cocaine",
+            "ecstasy",
+            "illegal drugs",
+            "gun for sale",
+            "firearm",
+            "fake id",
+            "fake diploma",
+            "fake receipt",
+            "stolen phone",
+            "stolen item",
+            "carding",
+            "hacked account",
+            "phishing",
         ],
         "medium" => [
             "gago",
+            "gagu",
             "tanga",
             "bobo",
+            "bubu",
             "ulol",
+            "olol",
             "tarantado",
             "pakyu",
+            "pak you",
             "kupal",
             "hinayupak",
+            "ungas",
+            "ogag",
+            "inutil",
+            "siraulo",
+            "bwisit",
+            "buwisit",
+            "peste",
+            "leche",
+            "walanghiya",
+            "walang hiya",
+            "lintik",
+            "hudas",
+            "mangmang",
+            "epal",
+            "bugok",
+            "engot",
+            "shunga",
+            "tonta",
+            "tonto",
+            "malandi",
+            "pokpok",
+            "kantot",
+            "iyot",
+            "tite",
+            "puke",
+            "jakol",
+            "libog",
+            "bastos",
             "shit",
             "bullshit",
             "bitch",
@@ -42,21 +110,113 @@ function chatProfanityRules(): array
             "whore",
             "idiot",
             "moron",
+            "stupid",
+            "dumbass",
+            "jackass",
+            "dipshit",
+            "loser",
+            "wtf",
+            "horny",
+            "nudes",
+            "send nudes",
+            "sext",
+            "exam leakage",
+            "answer key for sale",
+            "ghostwriting",
+            "do my exam",
+            "take my exam",
         ],
         "low" => [
             "scam",
             "scammer",
+            "scamming",
+            "budol",
+            "manloloko",
             "bogus buyer",
+            "bogus seller",
             "joy miner",
+            "joy reserver",
+            "fake proof",
+            "edited receipt",
+            "peke",
+            "fake item",
+            "replica",
             "send first",
             "gcash first",
+            "maya first",
+            "paymaya first",
             "pay first",
+            "payment first",
+            "downpayment first",
+            "dp first",
+            "deposit first",
+            "bank transfer first",
             "wire transfer",
+            "western union",
             "crypto",
+            "bitcoin",
+            "usdt",
+            "double your money",
+            "easy money",
+            "loan shark",
+            "pautang",
             "telegram",
             "whatsapp",
+            "viber",
+            "click this link",
+            "free load",
+            "free gcash",
+            "otp code",
+            "send otp",
+            "share otp",
+            "send password",
+            "pin code",
+            "cvv",
         ],
     ];
+}
+
+function chatProfanityRules(?AppDatabaseConnection $conn = null): array
+{
+    static $cachedDbRules = null;
+
+    if ($conn !== null) {
+        if ($cachedDbRules !== null) {
+            return $cachedDbRules;
+        }
+
+        try {
+            $result = appdb_query(
+                $conn,
+                "SELECT keyword, severity FROM moderation_keywords ORDER BY keyword ASC"
+            );
+            if ($result instanceof AppDatabaseResult) {
+                $dbRules = [
+                    "high" => [],
+                    "medium" => [],
+                    "low" => [],
+                ];
+                $count = 0;
+                while ($row = appdb_fetch_assoc($result)) {
+                    $kw = mb_strtolower(trim((string) ($row["keyword"] ?? "")), "UTF-8");
+                    $sev = strtolower(trim((string) ($row["severity"] ?? "medium")));
+                    if ($kw !== "" && isset($dbRules[$sev])) {
+                        $dbRules[$sev][] = $kw;
+                        $count++;
+                    }
+                }
+                appdb_free_result($result);
+                if ($count > 0) {
+                    $cachedDbRules = $dbRules;
+                    return $cachedDbRules;
+                }
+            }
+        } catch (Throwable $e) {
+            error_log("Unable to load moderation_keywords from database: " . $e->getMessage());
+        }
+    }
+
+    return defaultChatProfanityRules();
 }
 
 function normalizeChatTextForMatching(string $text): string
@@ -76,7 +236,7 @@ function normalizeChatTextForMatching(string $text): string
     return trim((string) preg_replace('/\s+/u', " ", (string) $collapsed));
 }
 
-function evaluateChatMessage(string $text): array
+function evaluateChatMessage(string $text, ?AppDatabaseConnection $conn = null): array
 {
     $rawLower = mb_strtolower(trim($text), "UTF-8");
     $normalized = normalizeChatTextForMatching($text);
@@ -88,7 +248,7 @@ function evaluateChatMessage(string $text): array
     $severityOrder = ["low" => 1, "medium" => 2, "high" => 3];
     $highestSeverity = "low";
 
-    foreach (chatProfanityRules() as $severity => $keywords) {
+    foreach (chatProfanityRules($conn) as $severity => $keywords) {
         foreach ($keywords as $keyword) {
             $pattern = '/\b' . preg_quote($keyword, '/') . '\b/iu';
             if (
@@ -171,6 +331,25 @@ function isChatBlockedBetween(AppDatabaseConnection $conn, int $userA, int $user
     return $blocked;
 }
 
+/**
+ * Returns a parameterized SQL predicate asserting that no block exists in
+ * either direction between the viewer (bind `$viewerId, $viewerId` for the two
+ * `?` placeholders) and the given user-ID column (e.g. `l.seller_user_id`).
+ */
+function sqlNotBlockedBetween(string $userIdColumn): string
+{
+    if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)?$/', $userIdColumn)) {
+        throw new InvalidArgumentException("Invalid column expression for block filter.");
+    }
+
+    return "NOT EXISTS (
+        SELECT 1
+        FROM chat_user_blocks cb
+        WHERE (cb.blocker_user_id = ? AND cb.blocked_user_id = {$userIdColumn})
+           OR (cb.blocker_user_id = {$userIdColumn} AND cb.blocked_user_id = ?)
+    )";
+}
+
 function getBlockedUsersForUser(AppDatabaseConnection $conn, int $userId): array
 {
     $stmt = appdb_prepare(
@@ -206,7 +385,7 @@ function getBlockedUsersForUser(AppDatabaseConnection $conn, int $userId): array
             "username" => (string) $row["username"],
             "fullName" => (string) $row["full_name"],
             "reason" => $row["reason"] === null ? null : (string) $row["reason"],
-            "createdAt" => (string) $row["created_at"],
+            "createdAt" => formatUtcTimestamp((string) $row["created_at"], "M j, Y · g:i A"),
         ];
     }
 

@@ -10,7 +10,7 @@
 
         <div class="row g-3 mb-5">
 
-            <div class="col-md-4">
+            <div class="col-lg-4 col-md-6">
                 <div class="input-group">
                     <span class="input-group-text">
                         <i class="bi bi-search"></i>
@@ -24,10 +24,11 @@
                 </div>
             </div>
 
-            <div class="col-md-3">
+            <div class="col-lg-2 col-md-6">
 
                 <select class="form-select"
-                        id="categoryFilter">
+                        id="categoryFilter"
+                        aria-label="Filter by category">
 
                     <option value="all">All Categories</option>
                     <option value="Books">Books</option>
@@ -40,7 +41,7 @@
 
             </div>
 
-            <div class="col-md-2">
+            <div class="col-lg-2 col-md-4">
 
                 <select class="form-select"
                         id="transactionFilter"
@@ -56,14 +57,33 @@
 
             </div>
 
-            <div class="col-md-3">
+            <div class="col-lg-2 col-md-4">
 
                 <select class="form-select"
-                        id="sortFilter">
+                        id="conditionFilter"
+                        aria-label="Filter by item condition">
+
+                    <option value="all">All Conditions</option>
+                    <option value="New">New</option>
+                    <option value="Like New">Like New</option>
+                    <option value="Good">Good</option>
+                    <option value="Fair">Fair</option>
+
+                </select>
+
+            </div>
+
+            <div class="col-lg-2 col-md-4">
+
+                <select class="form-select"
+                        id="sortFilter"
+                        aria-label="Sort listings">
 
                     <option value="default">Sort By</option>
                     <option value="low">Price: Low to High</option>
                     <option value="high">Price: High to Low</option>
+                    <option value="condition_best">Condition: Best First</option>
+                    <option value="condition_fair">Condition: Fair First</option>
                     <option value="name">Name: A-Z</option>
 
                 </select>
@@ -94,7 +114,7 @@
 
         <nav id="productsPagination"
              class="d-none mt-4"
-             aria-label="Product pages">
+             aria-label="Listing pages">
             <div class="d-flex align-items-center justify-content-center gap-3">
                 <button type="button"
                         class="btn btn-outline-pup"

@@ -2,6 +2,7 @@
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/ChatSafetyService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -52,6 +53,16 @@ function viewerHasAgreementWithSeller(AppDatabaseConnection $conn, int $sellerUs
 
 function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId, int $viewerId): array
 {
+    if ($viewerId > 0 && $viewerId !== $sellerUserId && isChatBlockedBetween($conn, $sellerUserId, $viewerId)) {
+        return [
+            "averageRating" => null,
+            "totalRatings" => 0,
+            "canRate" => false,
+            "viewerRating" => null,
+            "reviews" => [],
+        ];
+    }
+
     $summaryStmt = appdb_prepare(
         $conn,
         "SELECT AVG(rating) AS avg_rating, COUNT(*) AS rating_count
@@ -89,16 +100,21 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
         appdb_stmt_close($viewerStmt);
     }
 
+    $reviewBlockSql = $viewerId > 0 ? " AND " . sqlNotBlockedBetween("r.rater_user_id") : "";
     $reviewsStmt = appdb_prepare(
         $conn,
         "SELECT r.rating, r.review_text, r.updated_at, u.full_name, u.username
          FROM marketplace_seller_ratings r
          INNER JOIN users u ON u.user_id = r.rater_user_id
-         WHERE r.seller_user_id = ?
+         WHERE r.seller_user_id = ?{$reviewBlockSql}
          ORDER BY r.updated_at DESC, r.rating_id DESC
          LIMIT 20"
     );
-    appdb_stmt_bind_param($reviewsStmt, "i", $sellerUserId);
+    if ($viewerId > 0) {
+        appdb_stmt_bind_param($reviewsStmt, "iii", $sellerUserId, $viewerId, $viewerId);
+    } else {
+        appdb_stmt_bind_param($reviewsStmt, "i", $sellerUserId);
+    }
     appdb_stmt_execute($reviewsStmt);
     $result = appdb_stmt_get_result($reviewsStmt);
 
@@ -110,7 +126,7 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
                 "reviewText" => (string) ($row["review_text"] ?? ""),
                 "raterName" => (string) $row["full_name"],
                 "raterUsername" => (string) $row["username"],
-                "createdAt" => date("M j, Y", strtotime((string) $row["updated_at"])),
+                "createdAt" => formatUtcTimestamp((string) $row["updated_at"], "M j, Y"),
             ];
         }
         appdb_free_result($result);
@@ -183,6 +199,10 @@ if (
 if ((int) $sellerUserId === $viewerId) {
     appdb_close($conn);
     ratingsJsonResponse(422, ["success" => false, "message" => "You cannot rate yourself."]);
+}
+if (isChatBlockedBetween($conn, $viewerId, (int) $sellerUserId)) {
+    appdb_close($conn);
+    ratingsJsonResponse(403, ["success" => false, "message" => "You cannot rate this seller because one of you has blocked the other."]);
 }
 
 $userCheck = appdb_prepare($conn, "SELECT 1 FROM users WHERE user_id = ? LIMIT 1");

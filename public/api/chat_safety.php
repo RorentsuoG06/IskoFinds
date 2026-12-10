@@ -3,6 +3,8 @@ require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
 require_once __DIR__ . "/../../src/Services/ChatSafetyService.php";
+require_once __DIR__ . "/../../src/Services/ModerationService.php";
+require_once __DIR__ . "/../../src/Services/NotificationService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 header("Cache-Control: no-store, private");
@@ -50,7 +52,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             "success" => true,
             "blockedUsers" => $blockedUsers,
             "blockedByNexconnIds" => $blockedByNexconnIds,
-            "rules" => chatProfanityRules(),
+            "rules" => chatProfanityRules($conn),
         ]);
     }
 
@@ -107,8 +109,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 
         $query = "SELECT f.flag_id, f.sender_user_id, f.recipient_user_id, f.channel_id,
                          f.message_text, {$keywordsExpr} AS matched_keywords, f.severity, f.direction,
-                         f.status, f.moderator_note, f.created_at,
+                         f.was_blocked, f.status, f.moderator_note, f.created_at,
                          sender.username AS sender_username, sender.full_name AS sender_full_name,
+                         sender.is_suspended AS sender_is_suspended,
+                         sender.warning_count AS sender_warning_count,
+                         sender.is_admin AS sender_is_admin,
                          recipient.username AS recipient_username
                   FROM chat_flagged_messages f
                   INNER JOIN users sender ON sender.user_id = f.sender_user_id
@@ -140,6 +145,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             $row["flag_id"] = (int) $row["flag_id"];
             $row["sender_user_id"] = (int) $row["sender_user_id"];
             $row["recipient_user_id"] = $row["recipient_user_id"] === null ? null : (int) $row["recipient_user_id"];
+            $row["was_blocked"] = moderationDbBool($row["was_blocked"] ?? false);
+            $row["sender_is_suspended"] = moderationDbBool($row["sender_is_suspended"] ?? false);
+            $row["sender_warning_count"] = (int) ($row["sender_warning_count"] ?? 0);
+            $row["sender_is_admin"] = moderationDbBool($row["sender_is_admin"] ?? false);
+            $row["created_at"] = formatUtcTimestamp((string) ($row["created_at"] ?? ""), "M j, Y · g:i A");
             $flags[] = $row;
         }
 
@@ -296,7 +306,7 @@ if ($action === "flag_check") {
         $direction = "outgoing";
     }
 
-    $evaluation = evaluateChatMessage($messageText);
+    $evaluation = evaluateChatMessage($messageText, $conn);
     if (!$evaluation["flagged"]) {
         appdb_close($conn);
         chatSafetyJsonResponse(200, [
@@ -310,7 +320,22 @@ if ($action === "flag_check") {
     $peerUserId = $peerNexconnId !== "" ? resolveUserIdByNexconnId($conn, $peerNexconnId) : null;
     $senderUserId = $direction === "incoming" && $peerUserId !== null ? $peerUserId : $userId;
     $recipientUserId = $direction === "incoming" ? $userId : $peerUserId;
-    $matchedStr = mb_substr(implode(", ", $evaluation["matched"]), 0, 500, "UTF-8");
+
+    // Never auto-flag official moderation messages sent by an administrator.
+    $senderProfile = moderationFetchUser($conn, $senderUserId);
+    if ($senderProfile !== null && $senderProfile["is_admin"]) {
+        appdb_close($conn);
+        chatSafetyJsonResponse(200, [
+            "success" => true,
+            "flagged" => false,
+            "blocked" => false,
+            "matched" => [],
+            "severity" => "low",
+        ]);
+    }
+
+    $wasBlocked = $direction === "outgoing" && (!empty($payload["was_blocked"]) || $evaluation["severity"] === "high");
+    $wasBlockedParam = $conn->driver() === "pgsql" ? ($wasBlocked ? "true" : "false") : ($wasBlocked ? 1 : 0);
     $channelValue = $channelId === "" ? null : mb_substr($channelId, 0, 128, "UTF-8");
 
     // Avoid duplicate flags for the exact same sender/message within a short window.
@@ -335,8 +360,8 @@ if ($action === "flag_check") {
         $insertStmt = appdb_prepare(
             $conn,
             "INSERT INTO chat_flagged_messages
-                (sender_user_id, recipient_user_id, channel_id, message_text, severity, direction)
-             VALUES (?, ?, ?, ?, ?, ?)"
+                (sender_user_id, recipient_user_id, channel_id, message_text, severity, direction, was_blocked)
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
         );
         if (!$insertStmt) {
             appdb_close($conn);
@@ -345,13 +370,14 @@ if ($action === "flag_check") {
 
         appdb_stmt_bind_param(
             $insertStmt,
-            "iissss",
+            "iisssss",
             $senderUserId,
             $recipientUserId,
             $channelValue,
             $messageText,
             $evaluation["severity"],
-            $direction
+            $direction,
+            $wasBlockedParam
         );
         if (!appdb_stmt_execute($insertStmt)) {
             appdb_stmt_close($insertStmt);
@@ -409,6 +435,7 @@ if ($action === "flag_check") {
     chatSafetyJsonResponse(200, [
         "success" => true,
         "flagged" => true,
+        "blocked" => $wasBlocked,
         "flagId" => $flagId,
         "matched" => $evaluation["matched"],
         "severity" => $evaluation["severity"],
@@ -424,39 +451,127 @@ if ($action === "review_flag") {
     $flagId = filter_var($payload["flag_id"] ?? null, FILTER_VALIDATE_INT);
     $status = (string) ($payload["status"] ?? "");
     $moderatorNote = trim((string) ($payload["moderator_note"] ?? ""));
+    $enforcementAction = trim((string) ($payload["enforcement_action"] ?? "none"));
     $allowedStatuses = ["pending", "reviewed", "dismissed", "actioned"];
+    $allowedFlagActions = ["none", "warn", "suspend_user", "unsuspend_user", "delete_user"];
     if (
         $flagId === false ||
         $flagId < 1 ||
         !in_array($status, $allowedStatuses, true) ||
+        !in_array($enforcementAction, $allowedFlagActions, true) ||
         strlen($moderatorNote) > 8000 ||
         preg_match('//u', $moderatorNote) !== 1
     ) {
         appdb_close($conn);
-        chatSafetyJsonResponse(422, ["success" => false, "message" => "Check the flagged message status and note."]);
+        chatSafetyJsonResponse(422, ["success" => false, "message" => "Check the flagged message status, enforcement action, and note."]);
     }
 
-    $stmt = appdb_prepare(
+    $flagLookup = appdb_prepare(
         $conn,
-        "UPDATE chat_flagged_messages
-         SET status = ?, moderator_user_id = ?, moderator_note = ?,
-             reviewed_at = CASE WHEN ? = 'pending' THEN NULL ELSE CURRENT_TIMESTAMP END
-         WHERE flag_id = ?"
+        "SELECT flag_id, sender_user_id, severity, was_blocked
+         FROM chat_flagged_messages
+         WHERE flag_id = ?
+         LIMIT 1"
     );
-    if (!$stmt) {
+    if (!$flagLookup) {
         appdb_close($conn);
-        chatSafetyJsonResponse(500, ["success" => false, "message" => "Unable to update flagged message."]);
+        chatSafetyJsonResponse(500, ["success" => false, "message" => "Unable to look up flagged message."]);
+    }
+    appdb_stmt_bind_param($flagLookup, "i", $flagId);
+    if (!appdb_stmt_execute($flagLookup)) {
+        appdb_stmt_close($flagLookup);
+        appdb_close($conn);
+        chatSafetyJsonResponse(500, ["success" => false, "message" => "Unable to look up flagged message."]);
+    }
+    $flagRes = appdb_stmt_get_result($flagLookup);
+    $flagRow = $flagRes ? appdb_fetch_assoc($flagRes) : null;
+    if ($flagRes) {
+        appdb_free_result($flagRes);
+    }
+    appdb_stmt_close($flagLookup);
+    if (!$flagRow) {
+        appdb_close($conn);
+        chatSafetyJsonResponse(404, ["success" => false, "message" => "Flagged message not found."]);
     }
 
-    appdb_stmt_bind_param($stmt, "sissi", $status, $userId, $moderatorNote, $status, $flagId);
-    if (!appdb_stmt_execute($stmt)) {
-        appdb_stmt_close($stmt);
+    $severityUpper = strtoupper((string) ($flagRow["severity"] ?? "medium"));
+    $blockedNote = moderationDbBool($flagRow["was_blocked"] ?? false) ? " (auto-blocked)" : "";
+    $contextSummary = "Chat Safety Flag #{$flagId} — {$severityUpper} severity{$blockedNote}";
+    $defaultReason = "A chat message from your account violated IskoFinds messaging guidelines ({$severityUpper} severity{$blockedNote}).";
+
+    $enforcement = moderationApplyEnforcement($conn, [
+        "action" => $enforcementAction,
+        "moderator_id" => $userId,
+        "target_user_id" => (int) $flagRow["sender_user_id"],
+        "listing_id" => null,
+        "context_summary" => $contextSummary,
+        "default_reason" => $defaultReason,
+        "moderator_note" => $moderatorNote,
+        "link_url" => "chats.php",
+    ]);
+    if (!$enforcement["ok"]) {
         appdb_close($conn);
-        chatSafetyJsonResponse(500, ["success" => false, "message" => "Unable to update flagged message."]);
+        chatSafetyJsonResponse((int) ($enforcement["httpStatus"] ?? 422), [
+            "success" => false,
+            "message" => (string) ($enforcement["error"] ?? "Unable to apply enforcement action."),
+        ]);
     }
-    appdb_stmt_close($stmt);
+
+    if ($enforcementAction !== "none" && $status === "pending") {
+        $status = "actioned";
+    }
+
+    if ($enforcementAction !== "delete_user") {
+        $stmt = appdb_prepare(
+            $conn,
+            "UPDATE chat_flagged_messages
+             SET status = ?, moderator_user_id = ?, moderator_note = ?,
+                 reviewed_at = CASE WHEN ? = 'pending' THEN NULL ELSE CURRENT_TIMESTAMP END
+             WHERE flag_id = ?"
+        );
+        if (!$stmt) {
+            appdb_close($conn);
+            chatSafetyJsonResponse(500, ["success" => false, "message" => "Unable to update flagged message."]);
+        }
+
+        appdb_stmt_bind_param($stmt, "sissi", $status, $userId, $moderatorNote, $status, $flagId);
+        if (!appdb_stmt_execute($stmt)) {
+            appdb_stmt_close($stmt);
+            appdb_close($conn);
+            chatSafetyJsonResponse(500, ["success" => false, "message" => "Unable to update flagged message."]);
+        }
+        appdb_stmt_close($stmt);
+    }
+
+    $notificationSent = (bool) ($enforcement["notificationSent"] ?? false);
+    if ($enforcementAction === "none" && $status === "actioned" && (int) $flagRow["sender_user_id"] > 0) {
+        $flagNotifBody = $moderatorNote !== ""
+            ? "{$contextSummary}. Note: {$moderatorNote}"
+            : $defaultReason;
+        $notificationSent = createUserNotification(
+            $conn,
+            (int) $flagRow["sender_user_id"],
+            "moderation_flagged",
+            "Chat Message Flagged by Admin",
+            $flagNotifBody,
+            "chats.php"
+        );
+    }
+
     appdb_close($conn);
-    chatSafetyJsonResponse(200, ["success" => true, "flagId" => (int) $flagId]);
+    chatSafetyJsonResponse(200, [
+        "success" => true,
+        "flagId" => (int) $flagId,
+        "status" => $status,
+        "enforcement" => [
+            "actionApplied" => $enforcement["actionApplied"],
+            "summary" => $enforcement["summary"],
+            "emailSent" => $enforcement["emailSent"],
+            "emailError" => $enforcement["emailError"],
+            "chatWarning" => $enforcement["chatWarning"],
+            "notificationSent" => $notificationSent,
+        ],
+    ]);
 }
 
 appdb_close($conn);

@@ -55,6 +55,9 @@ class AuthController extends Controller
         } elseif ($status === "remember_failed") {
             $message = "We couldn't enable Remember Me. Please try again or sign in without it.";
             $messageType = "danger";
+        } elseif ($status === "suspended") {
+            $message = "Your account has been suspended by an administrator. Please check your email for details or contact support.";
+            $messageType = "danger";
         }
 
         $this->view("auth/login", [

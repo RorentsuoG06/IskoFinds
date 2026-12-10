@@ -25,6 +25,28 @@ function ensureMarketplaceFeatureSchema(AppDatabaseConnection $conn): void
         }
     }
 
+    $approvalColResult = appdb_query($conn, "SHOW COLUMNS FROM marketplace_listings LIKE 'approval_status'");
+    if ($approvalColResult instanceof AppDatabaseResult) {
+        $hasApprovalCol = appdb_num_rows($approvalColResult) > 0;
+        appdb_free_result($approvalColResult);
+        if (!$hasApprovalCol) {
+            appdb_query(
+                $conn,
+                "ALTER TABLE marketplace_listings
+                 ADD COLUMN approval_status VARCHAR(20) NOT NULL DEFAULT 'approved',
+                 ADD COLUMN approval_note VARCHAR(500) NULL,
+                 ADD COLUMN reviewed_by_user_id INT NULL,
+                 ADD COLUMN reviewed_at TIMESTAMP NULL,
+                 ADD INDEX idx_marketplace_listings_approval_created (approval_status, created_at)"
+            );
+            appdb_query(
+                $conn,
+                "ALTER TABLE marketplace_listings
+                 ALTER COLUMN approval_status SET DEFAULT 'pending'"
+            );
+        }
+    }
+
     appdb_query(
         $conn,
         "CREATE TABLE IF NOT EXISTS marketplace_listing_images (
@@ -137,6 +159,24 @@ function ensureMarketplaceFeatureSchema(AppDatabaseConnection $conn): void
     );
 
     ensureChatSafetySchema($conn);
+
+    appdb_query(
+        $conn,
+        "CREATE TABLE IF NOT EXISTS user_notifications (
+            notification_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            type VARCHAR(50) NOT NULL,
+            title VARCHAR(160) NOT NULL,
+            message TEXT NOT NULL,
+            link_url VARCHAR(255) NULL,
+            is_read TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_user_notifications_user_unread_created (user_id, is_read, created_at),
+            INDEX idx_user_notifications_user_created (user_id, created_at),
+            CONSTRAINT fk_user_notifications_user
+                FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    );
 
     $ensured = true;
 }

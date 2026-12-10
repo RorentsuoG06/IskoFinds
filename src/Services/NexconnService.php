@@ -77,3 +77,69 @@ function nexconnDisplayName(string $name): string
 
     return implode("", array_slice($characters, 0, 64));
 }
+
+/**
+ * Ensures a user ID is registered on Nexconn by issuing a server-side token.
+ * Needed so admins can deliver a direct chat warning even if the user has never opened Chats.
+ */
+function nexconnEnsureUserRegistered(string $nexconnUserId, string $displayName): bool
+{
+    if (!preg_match('/^[a-f0-9]{32}$/', $nexconnUserId) || !function_exists("curl_init")) {
+        return false;
+    }
+
+    $appKey = function_exists("env") ? trim((string) env("NEXCONN_APP_KEY", "")) : "";
+    $appSecret = function_exists("env") ? trim((string) env("NEXCONN_APP_SECRET", "")) : "";
+    $region = strtoupper(function_exists("env") ? trim((string) env("NEXCONN_REGION", "SG")) : "SG");
+    $regions = [
+        "SG" => "https://api.sg-light-api.com",
+        "NA" => "https://api.us-light-api.com",
+        "SA" => "https://api.sau-light-api.com",
+    ];
+    if ($appKey === "" || $appSecret === "" || !isset($regions[$region])) {
+        return false;
+    }
+
+    $nonce = bin2hex(random_bytes(9));
+    $timestamp = (string) floor(microtime(true) * 1000);
+    $signature = sha1($appSecret . $nonce . $timestamp);
+    $requestId = bin2hex(random_bytes(16));
+    $payload = json_encode([
+        "userId" => $nexconnUserId,
+        "name" => nexconnDisplayName($displayName),
+    ]);
+    if ($payload === false) {
+        return false;
+    }
+
+    $curl = curl_init($regions[$region] . "/v4/auth/access-token/issue");
+    if ($curl === false) {
+        return false;
+    }
+
+    curl_setopt_array($curl, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => $payload,
+        CURLOPT_HTTPHEADER => [
+            "App-Key: " . $appKey,
+            "Nonce: " . $nonce,
+            "Timestamp: " . $timestamp,
+            "Signature: " . $signature,
+            "X-Request-ID: " . $requestId,
+            "Content-Type: application/json",
+        ],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_FOLLOWLOCATION => false,
+    ]);
+    $responseBody = curl_exec($curl);
+    $httpStatus = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+    curl_close($curl);
+
+    if (!is_string($responseBody) || $httpStatus < 200 || $httpStatus >= 300) {
+        return false;
+    }
+    $decoded = json_decode($responseBody, true);
+    return is_array($decoded) && (int) ($decoded["code"] ?? -1) === 0;
+}

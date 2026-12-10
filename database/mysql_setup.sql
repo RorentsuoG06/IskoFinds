@@ -84,12 +84,21 @@ CREATE TABLE IF NOT EXISTS marketplace_listings (
     item_condition VARCHAR(20) NOT NULL,
     description TEXT NOT NULL,
     image_path VARCHAR(255) NOT NULL,
+    approval_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    approval_note VARCHAR(500) NULL,
+    reviewed_by_user_id INT NULL,
+    reviewed_at TIMESTAMP NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_marketplace_listings_created (created_at),
     INDEX idx_marketplace_listings_seller (seller_user_id),
     INDEX idx_marketplace_listings_tx_type (transaction_type),
+    INDEX idx_marketplace_listings_approval_created (approval_status, created_at),
     CONSTRAINT fk_marketplace_listings_seller
-        FOREIGN KEY (seller_user_id) REFERENCES users(user_id) ON DELETE CASCADE
+        FOREIGN KEY (seller_user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    CONSTRAINT fk_marketplace_listings_reviewer
+        FOREIGN KEY (reviewed_by_user_id) REFERENCES users(user_id) ON DELETE SET NULL,
+    CONSTRAINT chk_marketplace_listings_approval_status
+        CHECK (approval_status IN ('pending', 'approved', 'rejected'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS marketplace_transactions (

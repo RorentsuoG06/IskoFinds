@@ -17,11 +17,23 @@ class ChatController extends Controller
             $productId = null;
         }
 
+        $transactionId = filter_input(INPUT_GET, "transaction", FILTER_VALIDATE_INT);
+        if ($transactionId === false || $transactionId < 1) {
+            $transactionId = null;
+        }
+
+        $peerUserId = filter_input(INPUT_GET, "user", FILTER_VALIDATE_INT);
+        if ($peerUserId === false || $peerUserId < 1) {
+            $peerUserId = null;
+        }
+
         $this->view("pages/chats", [
             "pageTitle" => "Chats | IskoFinds",
             "currentPage" => "chats",
             "csrfToken" => Session::csrfToken(),
             "productId" => $productId,
+            "transactionId" => $transactionId,
+            "peerUserId" => $peerUserId,
         ]);
     }
 }

@@ -8,8 +8,11 @@
                     <div>
                         <span class="product-modal__eyebrow">ISKOFINDS LISTING</span>
                         <div class="d-flex align-items-center gap-2 flex-wrap mt-1">
-                            <h5 class="modal-title mb-0" id="productName">Product</h5>
+                            <h5 class="modal-title mb-0" id="productName">Listing</h5>
                             <span class="badge tx-badge" id="productTransactionBadge">For Sale</span>
+                            <span class="badge listing-modal-in-process-badge d-none" id="productInProcessBadge">
+                                <i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>Pending
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -23,12 +26,12 @@
                             <img id="productImage"
                                  src=""
                                  class="img-fluid product-modal-image mb-0"
-                                 alt="Product image"
+                                 alt="Listing image"
                                  title="Click to zoom">
                             <button type="button"
                                     id="productImageZoomBtn"
                                     class="product-zoom-trigger"
-                                    aria-label="Zoom product image">
+                                    aria-label="Zoom listing image">
                                 <i class="bi bi-zoom-in"></i>
                                 <span>Zoom</span>
                             </button>
@@ -56,15 +59,26 @@
                         </div>
 
                         <div class="seller-info-box mt-3">
-                            <div class="seller-info-box__icon" aria-hidden="true">
+                            <div class="seller-info-box__icon" id="productSellerIcon" aria-hidden="true">
                                 <i class="bi bi-person"></i>
                             </div>
-                            <div class="flex-grow-1">
+                            <div class="flex-grow-1 min-w-0">
                                 <span class="product-modal__eyebrow">LISTED BY</span>
-                                <strong class="d-block mt-1" id="productSeller"></strong>
+                                <a id="productSellerLink" href="listings.php" class="seller-profile-link d-block mt-1">
+                                    <strong id="productSeller"></strong>
+                                </a>
                             </div>
-                            <div id="productSellerRating" class="seller-rating-pill small"></div>
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <div id="productSellerRating" class="seller-rating-pill small"></div>
+                                <a id="viewSellerProfileBtn"
+                                   href="listings.php"
+                                   class="btn btn-sm btn-outline-pup d-none">
+                                    <i class="bi bi-person-lines-fill me-1" aria-hidden="true"></i>View Profile
+                                </a>
+                            </div>
                         </div>
+
+                        <div id="productInProcessNotice" class="product-modal__in-process-note d-none mt-3" role="status"></div>
 
                         <div class="product-modal__trust-note mt-3">
                             <i class="bi bi-shield-check" aria-hidden="true"></i>

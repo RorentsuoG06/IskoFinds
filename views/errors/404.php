@@ -10,8 +10,8 @@
                 <a href="index.php" class="btn btn-pup">
                     <i class="bi bi-house"></i> Go Home
                 </a>
-                <a href="products.php" class="btn btn-outline-pup">
-                    <i class="bi bi-search"></i> Browse Items
+                <a href="listings.php" class="btn btn-outline-pup">
+                    <i class="bi bi-search"></i> Browse Listings
                 </a>
             </div>
         </div>

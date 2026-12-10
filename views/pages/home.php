@@ -23,7 +23,7 @@
 
                 <div class="mt-4">
 
-                    <a href="products.php"
+                    <a href="listings.php"
                        class="btn btn-warning btn-lg me-2">
 
                         <i class="bi bi-search"></i>
@@ -52,7 +52,9 @@
             <div class="col-lg-5 text-center mt-5 mt-lg-0">
 
                 <div class="hero-icon">
-                    <i class="bi bi-shop-window"></i>
+                    <img src="images/iskofinds-logo.png"
+                         alt="IskoFinds logo"
+                         class="hero-brand-logo">
                 </div>
 
             </div>
@@ -84,7 +86,7 @@
         <div class="row g-4">
 
             <div class="col-6 col-md-3">
-                <a href="products.php?category=Books"
+                <a href="listings.php?category=Books"
                    class="text-decoration-none">
 
                     <div class="category-card text-center">
@@ -103,7 +105,7 @@
 
             <div class="col-6 col-md-3">
 
-                <a href="products.php?category=Uniforms"
+                <a href="listings.php?category=Uniforms"
                    class="text-decoration-none">
 
                     <div class="category-card text-center">
@@ -123,7 +125,7 @@
 
             <div class="col-6 col-md-3">
 
-                <a href="products.php?category=Electronics"
+                <a href="listings.php?category=Electronics"
                    class="text-decoration-none">
 
                     <div class="category-card text-center">
@@ -143,7 +145,7 @@
 
             <div class="col-6 col-md-3">
 
-                <a href="products.php?category=Others"
+                <a href="listings.php?category=Others"
                    class="text-decoration-none">
 
                     <div class="category-card text-center">
@@ -167,7 +169,7 @@
 </section>
 
 
-<!-- ================= FEATURED PRODUCTS ================= -->
+<!-- ================= FEATURED LISTINGS ================= -->
 
 <section class="py-5 bg-light">
 
@@ -185,7 +187,7 @@
 
             </div>
 
-            <a href="products.php"
+            <a href="listings.php"
                class="btn btn-outline-pup">
 
                 View All
