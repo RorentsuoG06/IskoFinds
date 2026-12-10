@@ -56,7 +56,24 @@ class Session
         if (function_exists("restoreRememberedSession")) {
             restoreRememberedSession();
         }
-        return isset($_SESSION["user_id"]);
+        if (!isset($_SESSION["user_id"])) {
+            return false;
+        }
+
+        static $suspendedByUser = [];
+        $userId = (int) $_SESSION["user_id"];
+        if (!array_key_exists($userId, $suspendedByUser)) {
+            $suspendedByUser[$userId] = (new \App\Models\User())->isSuspended($userId);
+        }
+        if ($suspendedByUser[$userId]) {
+            if (isset($_COOKIE["pupmarket_remember"]) && function_exists("rememberDatabaseConnection") && function_exists("forgetRememberedLogin")) {
+                forgetRememberedLogin(rememberDatabaseConnection());
+            }
+            $_SESSION = [];
+            return false;
+        }
+
+        return true;
     }
 
     public static function userId(): ?int

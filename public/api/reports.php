@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
+require_once __DIR__ . "/../../src/Services/ModerationService.php";
+require_once __DIR__ . "/../../src/Services/NotificationService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 ensureSessionStarted();
@@ -80,9 +82,14 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $query = "SELECT r.report_id, r.target_type, r.listing_id, r.reported_user_id,
                      r.listing_name_snapshot, r.reported_username_snapshot, r.reason,
                      r.details, r.status, r.moderator_note, r.created_at,
-                     reporter.username AS reporter_username
+                     reporter.username AS reporter_username,
+                     reported.user_id AS reported_user_exists_id,
+                     reported.is_suspended AS reported_user_is_suspended,
+                     reported.warning_count AS reported_user_warning_count,
+                     reported.is_admin AS reported_user_is_admin
               FROM marketplace_reports r
-              INNER JOIN users reporter ON reporter.user_id = r.reporter_user_id"
+              INNER JOIN users reporter ON reporter.user_id = r.reporter_user_id
+              LEFT JOIN users reported ON reported.user_id = r.reported_user_id"
         . ($status === "all" ? "" : " WHERE r.status = ?") .
         " ORDER BY (r.status = 'pending') DESC, r.created_at DESC, r.report_id DESC
           LIMIT ? OFFSET ?";
@@ -113,6 +120,12 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $report["reported_user_id"] = $report["reported_user_id"] === null
             ? null
             : (int) $report["reported_user_id"];
+        $report["reported_user_exists"] = $report["reported_user_exists_id"] !== null;
+        $report["reported_user_is_suspended"] = moderationDbBool($report["reported_user_is_suspended"] ?? false);
+        $report["reported_user_warning_count"] = (int) ($report["reported_user_warning_count"] ?? 0);
+        $report["reported_user_is_admin"] = moderationDbBool($report["reported_user_is_admin"] ?? false);
+        unset($report["reported_user_exists_id"]);
+        $report["created_at"] = formatUtcTimestamp((string) ($report["created_at"] ?? ""), "M j, Y · g:i A");
         $reports[] = $report;
     }
 
@@ -155,19 +168,87 @@ if ($action === "review") {
     $reportId = filter_var($_POST["report_id"] ?? null, FILTER_VALIDATE_INT);
     $status = (string) ($_POST["status"] ?? "");
     $moderatorNote = trim((string) ($_POST["moderator_note"] ?? ""));
+    $enforcementAction = trim((string) ($_POST["enforcement_action"] ?? "none"));
     $allowedStatuses = ["pending", "reviewed", "dismissed", "actioned"];
     if (
         $reportId === false ||
         $reportId < 1 ||
         !in_array($status, $allowedStatuses, true) ||
+        !in_array($enforcementAction, moderationAllowedActions(), true) ||
         strlen($moderatorNote) > 8000 ||
         preg_match('//u', $moderatorNote) !== 1
     ) {
         appdb_close($conn);
-        reportsJsonResponse(422, ["success" => false, "message" => "Check the report status and note."]);
+        reportsJsonResponse(422, ["success" => false, "message" => "Check the report status, enforcement action, and note."]);
     }
 
+    $lookupStmt = appdb_prepare(
+        $conn,
+        "SELECT report_id, target_type, listing_id, reported_user_id,
+                listing_name_snapshot, reported_username_snapshot, reason
+         FROM marketplace_reports
+         WHERE report_id = ?
+         LIMIT 1"
+    );
+    if (!$lookupStmt) {
+        error_log("Unable to prepare moderation report lookup.");
+        appdb_close($conn);
+        reportsJsonResponse(500, ["success" => false, "message" => "Unable to update the report."]);
+    }
+    appdb_stmt_bind_param($lookupStmt, "i", $reportId);
+    if (!appdb_stmt_execute($lookupStmt)) {
+        error_log("Unable to look up moderation report: " . appdb_stmt_error($lookupStmt));
+        appdb_stmt_close($lookupStmt);
+        appdb_close($conn);
+        reportsJsonResponse(500, ["success" => false, "message" => "Unable to update the report."]);
+    }
+    $lookupResult = appdb_stmt_get_result($lookupStmt);
+    $reportRow = $lookupResult ? appdb_fetch_assoc($lookupResult) : null;
+    if ($lookupResult) {
+        appdb_free_result($lookupResult);
+    }
+    appdb_stmt_close($lookupStmt);
+    if (!$reportRow) {
+        appdb_close($conn);
+        reportsJsonResponse(404, ["success" => false, "message" => "Report not found."]);
+    }
+
+    $reasonLabels = [
+        "scam" => "Scam or fraudulent activity",
+        "prohibited_item" => "Prohibited or unsafe item",
+        "misleading_listing" => "Misleading listing information",
+        "harassment" => "Harassment or inappropriate behavior",
+        "other" => "Marketplace policy violation",
+    ];
+    $reasonLabel = $reasonLabels[(string) ($reportRow["reason"] ?? "")] ?? "Marketplace policy violation";
+    $listingTitle = (string) ($reportRow["listing_name_snapshot"] ?? "Reported item");
+    $contextSummary = "Report #{$reportId} — {$reasonLabel} (Listing: {$listingTitle})";
+    $defaultReason = "Your account or listing (\"{$listingTitle}\") was reported for: {$reasonLabel}.";
+
+    $isSellerReport = ($reportRow["target_type"] ?? "") === "seller";
     $moderatorId = (int) $_SESSION["user_id"];
+    $enforcement = moderationApplyEnforcement($conn, [
+        "action" => $enforcementAction,
+        "moderator_id" => $moderatorId,
+        "target_user_id" => $reportRow["reported_user_id"] !== null ? (int) $reportRow["reported_user_id"] : null,
+        "listing_id" => $reportRow["listing_id"] !== null ? (int) $reportRow["listing_id"] : null,
+        "context_summary" => $contextSummary,
+        "default_reason" => $defaultReason,
+        "moderator_note" => $moderatorNote,
+        "link_url" => $isSellerReport ? "profile.php" : "my_listings.php",
+    ]);
+    if (!$enforcement["ok"]) {
+        appdb_close($conn);
+        reportsJsonResponse((int) ($enforcement["httpStatus"] ?? 422), [
+            "success" => false,
+            "message" => (string) ($enforcement["error"] ?? "Unable to apply enforcement action."),
+        ]);
+    }
+
+    if ($enforcementAction !== "none" && $status === "pending") {
+        $status = "actioned";
+    }
+
     $stmt = appdb_prepare(
         $conn,
         "UPDATE marketplace_reports
@@ -188,36 +269,44 @@ if ($action === "review") {
         appdb_close($conn);
         reportsJsonResponse(500, ["success" => false, "message" => "Unable to update the report."]);
     }
-
-    $exists = appdb_stmt_affected_rows($stmt) === 1;
     appdb_stmt_close($stmt);
-    if (!$exists) {
-        $checkStmt = appdb_prepare(
+
+    $notificationSent = (bool) ($enforcement["notificationSent"] ?? false);
+    if (
+        $enforcementAction === "none" &&
+        $status === "actioned" &&
+        $reportRow["reported_user_id"] !== null &&
+        (int) $reportRow["reported_user_id"] > 0
+    ) {
+        $flagTitle = $isSellerReport ? "Account Flagged by Admin" : "Listing Flagged by Admin";
+        $flagBody = $moderatorNote !== ""
+            ? "{$contextSummary}. Note: {$moderatorNote}"
+            : $defaultReason;
+        $notificationSent = createUserNotification(
             $conn,
-            "SELECT report_id FROM marketplace_reports WHERE report_id = ? LIMIT 1"
+            (int) $reportRow["reported_user_id"],
+            "moderation_flagged",
+            $flagTitle,
+            $flagBody,
+            $isSellerReport ? "profile.php" : "my_listings.php"
         );
-        if (!$checkStmt) {
-            error_log("Unable to verify moderation report update.");
-            appdb_close($conn);
-            reportsJsonResponse(500, ["success" => false, "message" => "Unable to update the report."]);
-        }
-        appdb_stmt_bind_param($checkStmt, "i", $reportId);
-        if (!appdb_stmt_execute($checkStmt)) {
-            error_log("Unable to verify moderation report update: " . appdb_stmt_error($checkStmt));
-            appdb_stmt_close($checkStmt);
-            appdb_close($conn);
-            reportsJsonResponse(500, ["success" => false, "message" => "Unable to update the report."]);
-        }
-        appdb_stmt_store_result($checkStmt);
-        $exists = appdb_stmt_num_rows($checkStmt) === 1;
-        appdb_stmt_close($checkStmt);
-    }
-    appdb_close($conn);
-    if (!$exists) {
-        reportsJsonResponse(404, ["success" => false, "message" => "Report not found."]);
     }
 
-    reportsJsonResponse(200, ["success" => true, "reportId" => (int) $reportId]);
+    appdb_close($conn);
+
+    reportsJsonResponse(200, [
+        "success" => true,
+        "reportId" => (int) $reportId,
+        "status" => $status,
+        "enforcement" => [
+            "actionApplied" => $enforcement["actionApplied"],
+            "summary" => $enforcement["summary"],
+            "emailSent" => $enforcement["emailSent"],
+            "emailError" => $enforcement["emailError"],
+            "chatWarning" => $enforcement["chatWarning"],
+            "notificationSent" => $notificationSent,
+        ],
+    ]);
 }
 
 if ($action !== "create") {
@@ -248,7 +337,7 @@ $lookupStmt = appdb_prepare(
     "SELECT l.name, l.seller_user_id, u.username
      FROM marketplace_listings l
      INNER JOIN users u ON u.user_id = l.seller_user_id
-     WHERE l.listing_id = ?
+     WHERE l.listing_id = ? AND l.approval_status = 'approved'
      LIMIT 1"
 );
 if (!$lookupStmt) {

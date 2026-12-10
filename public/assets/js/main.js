@@ -26,12 +26,23 @@
                 : "Price on request";
     }
 
-    function createProductCard(product) {
+    function createProductCard(product, colClass = "col-6 col-lg-3") {
         const column = document.createElement("div");
-        column.className = "col-6 col-lg-3";
+        column.className = colClass;
 
         const card = document.createElement("article");
-        card.className = "card product-card h-100";
+        card.className = `card product-card h-100${product.isInProcess ? " position-relative product-card--in-process" : ""}`;
+        card.dataset.productId = product.id;
+        card.setAttribute("role", "button");
+        card.tabIndex = 0;
+        card.setAttribute("aria-label", `View details for ${product.name}`);
+
+        if (product.isInProcess) {
+            const inProcessBadge = document.createElement("span");
+            inProcessBadge.className = "listing-in-process-pill";
+            inProcessBadge.innerHTML = '<i class="bi bi-hourglass-split" aria-hidden="true"></i> Pending';
+            card.append(inProcessBadge);
+        }
 
         const image = document.createElement("img");
         image.className = "product-image";
@@ -89,8 +100,10 @@
         const noResults = document.getElementById("noResults");
         noResults?.classList.toggle("d-none", productList.length > 0);
 
+        const isSellerGrid = Boolean(container.dataset.sellerId);
+        const colClass = isSellerGrid ? "col-6 col-md-4" : "col-6 col-lg-3";
         productList.forEach(function (product) {
-            container.append(createProductCard(product));
+            container.append(createProductCard(product, colClass));
         });
     }
 
@@ -494,7 +507,11 @@
                 } catch (error) {
                     console.error("Listing comment could not be deleted.", error);
                     remove.disabled = false;
-                    window.alert(error.message || "Unable to delete this comment.");
+                    await window.IskoFindsDialog.alert({
+                        title: "Unable to Delete Comment",
+                        message: error.message || "Unable to delete this comment.",
+                        variant: "danger"
+                    });
                 }
             });
             actions.append(remove);
@@ -574,10 +591,79 @@
         productCondition.textContent = product.condition;
         productDescription.textContent = product.description;
         productSeller.textContent = product.seller;
+
+        const sellerIcon = document.getElementById("productSellerIcon");
+        if (sellerIcon) {
+            if (product.sellerAvatar) {
+                const avatarImg = document.createElement("img");
+                avatarImg.src = product.sellerAvatar;
+                avatarImg.alt = product.seller || "Seller";
+                avatarImg.className = "seller-info-box__avatar";
+                avatarImg.addEventListener("error", function () {
+                    sellerIcon.innerHTML = '<i class="bi bi-person"></i>';
+                }, { once: true });
+                sellerIcon.replaceChildren(avatarImg);
+            } else {
+                sellerIcon.innerHTML = '<i class="bi bi-person"></i>';
+            }
+        }
+
+        const sellerProfileUrl = product.sellerId
+            ? `seller.php?id=${encodeURIComponent(String(product.sellerId))}`
+            : "";
+        const sellerLink = document.getElementById("productSellerLink");
+        if (sellerLink) {
+            if (sellerProfileUrl) {
+                sellerLink.href = sellerProfileUrl;
+                sellerLink.classList.remove("pe-none");
+            } else {
+                sellerLink.removeAttribute("href");
+                sellerLink.classList.add("pe-none");
+            }
+        }
+        const viewProfileBtn = document.getElementById("viewSellerProfileBtn");
+        if (viewProfileBtn) {
+            if (sellerProfileUrl) {
+                viewProfileBtn.href = sellerProfileUrl;
+                viewProfileBtn.classList.remove("d-none");
+            } else {
+                viewProfileBtn.classList.add("d-none");
+            }
+        }
         renderGallery(product);
         const transactionBadge = document.getElementById("productTransactionBadge");
         if (transactionBadge) {
             transactionBadge.textContent = transactionLabel(product.transactionType);
+        }
+        const inProcessBadge = document.getElementById("productInProcessBadge");
+        const inProcessNotice = document.getElementById("productInProcessNotice");
+        if (inProcessBadge) {
+            inProcessBadge.classList.toggle("d-none", !product.isInProcess);
+        }
+        if (inProcessNotice) {
+            if (product.isInProcess) {
+                const activeCount = Number(product.activeTransactionCount || 1);
+                let noticeText = "This item already has a pending transaction. You can still submit a backup request — you'll be notified whether the ongoing transaction is completed or not.";
+                if (product.isOwnListing) {
+                    noticeText = activeCount > 1
+                        ? `There are currently ${activeCount} active transaction requests on this item. Manage them in Transactions.`
+                        : "A buyer currently has a pending transaction for this item. Manage it in Transactions.";
+                } else if (product.viewerHasActiveTransaction) {
+                    if (product.activeTransactionStatus === "accepted") {
+                        noticeText = "Your transaction for this item is pending completion. Confirm completion in Transactions once done.";
+                    } else if (product.viewerTransactionQueued) {
+                        noticeText = "Your backup transaction request is queued. You will be notified whether the ongoing transaction is completed or falls through.";
+                    } else {
+                        noticeText = "You have a pending transaction request on this item. Waiting for the seller to respond.";
+                    }
+                }
+                inProcessNotice.innerHTML = `<i class="bi bi-hourglass-split" aria-hidden="true"></i><span></span>`;
+                inProcessNotice.querySelector("span").textContent = noticeText;
+                inProcessNotice.classList.remove("d-none");
+            } else {
+                inProcessNotice.textContent = "";
+                inProcessNotice.classList.add("d-none");
+            }
         }
         const ratingForm = document.getElementById("sellerRatingForm");
         if (ratingForm) {
@@ -601,7 +687,7 @@
         if (requestTransactionButton) {
             const isAuthenticated = requestTransactionButton.dataset.authenticated === "true";
             requestTransactionButton.dataset.listingId = product.listingId || "";
-            requestTransactionButton.disabled = !product.listingId || Boolean(product.isOwnListing);
+            requestTransactionButton.disabled = !product.listingId || Boolean(product.isOwnListing) || Boolean(product.viewerHasActiveTransaction);
             if (product.isOwnListing) {
                 requestTransactionButton.innerHTML = '<i class="bi bi-person-check"></i> Your Listing';
             } else if (product.transactionsEnabled === false) {
@@ -614,8 +700,15 @@
                 );
             } else if (!product.listingId) {
                 requestTransactionButton.innerHTML = '<i class="bi bi-receipt"></i> Request Unavailable';
+            } else if (product.viewerHasActiveTransaction) {
+                requestTransactionButton.innerHTML = product.viewerTransactionQueued
+                    ? '<i class="bi bi-hourglass-split"></i> Backup Request Queued'
+                    : '<i class="bi bi-hourglass-split"></i> Request Pending';
             } else if (!isAuthenticated) {
                 requestTransactionButton.innerHTML = '<i class="bi bi-box-arrow-in-right"></i> Sign In to Request';
+                requestTransactionButton.disabled = false;
+            } else if (product.isInProcess) {
+                requestTransactionButton.innerHTML = '<i class="bi bi-hourglass-split"></i> Request Backup Transaction';
                 requestTransactionButton.disabled = false;
             } else {
                 requestTransactionButton.innerHTML = '<i class="bi bi-receipt"></i> Request Transaction';
@@ -677,6 +770,7 @@
         const searchInput = document.getElementById("searchInput");
         const categoryFilter = document.getElementById("categoryFilter");
         const transactionFilter = document.getElementById("transactionFilter");
+        const conditionFilter = document.getElementById("conditionFilter");
         const sortFilter = document.getElementById("sortFilter");
         const productContainer = document.getElementById("productContainer");
         const featuredContainer = document.getElementById("featuredProducts");
@@ -694,7 +788,9 @@
         const search = searchInput?.value.trim() || "";
         const category = categoryFilter?.value || "all";
         const transactionType = transactionFilter?.value || "all";
+        const condition = conditionFilter?.value || "all";
         const sort = sortFilter?.value || "default";
+        const sellerIdFilter = productContainer?.dataset.sellerId || "";
         if (search) {
             params.set("q", search);
         }
@@ -703,6 +799,12 @@
         }
         if (transactionType !== "all") {
             params.set("transaction_type", transactionType);
+        }
+        if (condition !== "all") {
+            params.set("condition", condition);
+        }
+        if (sellerIdFilter) {
+            params.set("seller_id", sellerIdFilter);
         }
         if (sort !== "default") {
             params.set("sort", sort);
@@ -777,6 +879,7 @@
         const searchInput = document.getElementById("searchInput");
         const categoryFilter = document.getElementById("categoryFilter");
         const transactionFilter = document.getElementById("transactionFilter");
+        const conditionFilter = document.getElementById("conditionFilter");
         const sortFilter = document.getElementById("sortFilter");
 
         searchInput?.addEventListener("input", function () {
@@ -785,6 +888,7 @@
         });
         categoryFilter?.addEventListener("change", () => loadProducts(1));
         transactionFilter?.addEventListener("change", () => loadProducts(1));
+        conditionFilter?.addEventListener("change", () => loadProducts(1));
         sortFilter?.addEventListener("change", () => loadProducts(1));
         document.getElementById("productsPrevious")?.addEventListener("click", function () {
             if (productPage > 1) {
@@ -795,19 +899,39 @@
             loadProducts(productPage + 1);
         });
 
-        const category = new URLSearchParams(window.location.search).get("category");
+        const initialParams = new URLSearchParams(window.location.search);
+        const initialSearch = initialParams.get("search") || initialParams.get("q");
+        if (initialSearch && searchInput) {
+            searchInput.value = initialSearch;
+        }
+        const category = initialParams.get("category");
         if (category && categoryFilter) {
             categoryFilter.value = category;
         }
-        const transactionType = new URLSearchParams(window.location.search).get("transaction_type");
+        const transactionType = initialParams.get("transaction_type");
         if (transactionType && transactionFilter) {
             transactionFilter.value = transactionType;
         }
+        const condition = initialParams.get("condition");
+        if (condition && conditionFilter) {
+            conditionFilter.value = condition;
+        }
 
         document.addEventListener("click", function (event) {
-            const button = event.target.closest("[data-product-id]");
-            if (button) {
-                showProductById(button.dataset.productId);
+            const trigger = event.target.closest("[data-product-id]");
+            if (trigger) {
+                showProductById(trigger.dataset.productId);
+            }
+        });
+
+        document.addEventListener("keydown", function (event) {
+            if (event.key !== "Enter" && event.key !== " ") {
+                return;
+            }
+            const card = event.target.closest(".product-card[data-product-id]");
+            if (card && event.target === card) {
+                event.preventDefault();
+                showProductById(card.dataset.productId);
             }
         });
 
@@ -842,9 +966,27 @@
             if (!activeProduct || activeProduct.isOwnListing) {
                 return;
             }
-            if (!window.confirm(
-                "Send a transaction request to this seller? This records an agreement only; IskoFinds will not process payment."
-            )) {
+            const alreadyPending = Boolean(activeProduct.isInProcess && !activeProduct.viewerHasActiveTransaction);
+            const confirmed = await window.IskoFindsDialog.confirm(
+                alreadyPending
+                    ? {
+                        title: "Item Already Pending",
+                        message: "This item already has an ongoing transaction with another buyer. Do you still want to request a backup transaction?",
+                        detail: "Your request will be queued in case the ongoing transaction does not complete, and you will be notified whether it is completed or falls through. IskoFinds does not process or hold payment.",
+                        confirmText: "Send Backup Request",
+                        variant: "warning",
+                        icon: "bi-hourglass-split"
+                    }
+                    : {
+                        title: "Request Transaction",
+                        message: "Send a transaction request to this seller?",
+                        detail: "This records an agreement only; IskoFinds will not process or hold payment.",
+                        confirmText: "Send Request",
+                        variant: "pup",
+                        icon: "bi-bag-check-fill"
+                    }
+            );
+            if (!confirmed) {
                 return;
             }
 
@@ -859,7 +1001,27 @@
                     headers: { "X-CSRF-Token": button.dataset.csrfToken || "" },
                     body: formData
                 });
-                button.innerHTML = '<i class="bi bi-check-circle"></i> Request Sent';
+                const isQueued = Boolean(result.isQueued);
+                activeProduct.isInProcess = true;
+                activeProduct.activeTransactionStatus = "pending";
+                activeProduct.viewerHasActiveTransaction = true;
+                activeProduct.viewerTransactionQueued = isQueued;
+                activeProduct.activeTransactionCount = Math.max(
+                    isQueued ? 2 : 1,
+                    Number(activeProduct.activeTransactionCount || 0) + 1
+                );
+                document.getElementById("productInProcessBadge")?.classList.remove("d-none");
+                const inProcessNotice = document.getElementById("productInProcessNotice");
+                if (inProcessNotice) {
+                    inProcessNotice.innerHTML = `<i class="bi bi-hourglass-split" aria-hidden="true"></i><span></span>`;
+                    inProcessNotice.querySelector("span").textContent = isQueued
+                        ? "Your backup transaction request is queued. You will be notified whether the ongoing transaction is completed or falls through."
+                        : "You have a pending transaction request on this item. Waiting for the seller to respond.";
+                    inProcessNotice.classList.remove("d-none");
+                }
+                button.innerHTML = isQueued
+                    ? '<i class="bi bi-hourglass-split"></i> Backup Request Queued'
+                    : '<i class="bi bi-hourglass-split"></i> Request Pending';
                 setFeatureStatus(status, result.message || "Transaction request sent.");
                 await loadProducts(productPage);
             } catch (error) {
@@ -997,12 +1159,446 @@
         loadProducts(1);
     }
 
+    function createListingPhotoManager(options) {
+        const {
+            rootEl,
+            inputEl,
+            emptyEl,
+            gridEl,
+            toolbarEl,
+            addBtnEl,
+            clearBtnEl,
+            resetBtnEl,
+            countEl,
+            feedbackEl,
+            maxPhotos = 5,
+            mode = "create"
+        } = options;
+
+        const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+        const maxFileBytes = 2 * 1024 * 1024;
+        let items = [];
+        let originalExistingPaths = [];
+        let nextId = 1;
+        let dragSourceIndex = null;
+
+        function setFeedback(message, variant = "warning") {
+            if (!feedbackEl) {
+                return;
+            }
+            if (!message) {
+                feedbackEl.textContent = "";
+                feedbackEl.className = "photo-uploader__feedback d-none";
+                return;
+            }
+            feedbackEl.textContent = message;
+            feedbackEl.className = `photo-uploader__feedback photo-uploader__feedback--${variant}`;
+        }
+
+        function revokeItemUrl(item) {
+            if (item && item.kind === "new" && item.src && item.src.startsWith("blob:")) {
+                URL.revokeObjectURL(item.src);
+            }
+        }
+
+        function clearAllItems() {
+            items.forEach(revokeItemUrl);
+            items = [];
+        }
+
+        function hasChangedFromOriginal() {
+            if (mode !== "edit") {
+                return false;
+            }
+            if (items.length !== originalExistingPaths.length) {
+                return true;
+            }
+            return items.some((item, idx) => item.kind !== "existing" || item.path !== originalExistingPaths[idx]);
+        }
+
+        function openPicker() {
+            if (!inputEl || items.length >= maxPhotos) {
+                return;
+            }
+            inputEl.value = "";
+            inputEl.click();
+        }
+
+        function addFiles(fileList) {
+            const incoming = Array.from(fileList || []);
+            if (!incoming.length) {
+                return;
+            }
+
+            let remaining = maxPhotos - items.length;
+            if (remaining <= 0) {
+                setFeedback(`Maximum ${maxPhotos} photos reached. Remove a photo first to add another.`, "warning");
+                return;
+            }
+
+            const skippedInvalid = [];
+            let skippedOverflow = 0;
+            let addedCount = 0;
+
+            incoming.forEach(function (file) {
+                if (!allowedTypes.includes(file.type) || file.size < 1 || file.size > maxFileBytes) {
+                    skippedInvalid.push(file.name || "file");
+                    return;
+                }
+                if (remaining <= 0) {
+                    skippedOverflow += 1;
+                    return;
+                }
+                items.push({
+                    id: nextId++,
+                    kind: "new",
+                    file,
+                    src: URL.createObjectURL(file)
+                });
+                remaining -= 1;
+                addedCount += 1;
+            });
+
+            const notes = [];
+            if (skippedInvalid.length > 0) {
+                const sample = skippedInvalid.slice(0, 2).join(", ");
+                const more = skippedInvalid.length > 2 ? ` +${skippedInvalid.length - 2} more` : "";
+                notes.push(`Skipped ${sample}${more} (must be JPG, PNG, or WEBP under 2MB).`);
+            }
+            if (skippedOverflow > 0) {
+                notes.push(`Limit is ${maxPhotos} photos — ${skippedOverflow} extra photo${skippedOverflow === 1 ? "" : "s"} skipped.`);
+            }
+
+            if (notes.length > 0) {
+                setFeedback(notes.join(" "), addedCount > 0 ? "warning" : "danger");
+            } else {
+                setFeedback("");
+            }
+
+            render();
+        }
+
+        function removeAt(index) {
+            if (index < 0 || index >= items.length) {
+                return;
+            }
+            const [removed] = items.splice(index, 1);
+            revokeItemUrl(removed);
+            setFeedback("");
+            render();
+        }
+
+        function setAsCover(index) {
+            if (index <= 0 || index >= items.length) {
+                return;
+            }
+            const [selected] = items.splice(index, 1);
+            items.unshift(selected);
+            render();
+        }
+
+        function moveItem(fromIndex, toIndex) {
+            if (
+                fromIndex === toIndex ||
+                fromIndex < 0 ||
+                toIndex < 0 ||
+                fromIndex >= items.length ||
+                toIndex >= items.length
+            ) {
+                return;
+            }
+            const [moved] = items.splice(fromIndex, 1);
+            items.splice(toIndex, 0, moved);
+            render();
+        }
+
+        function render() {
+            if (countEl) {
+                countEl.textContent = `${items.length} / ${maxPhotos}`;
+                countEl.classList.toggle("is-full", items.length >= maxPhotos);
+            }
+
+            const hasPhotos = items.length > 0;
+            emptyEl?.classList.toggle("d-none", hasPhotos);
+            gridEl?.classList.toggle("d-none", !hasPhotos);
+            toolbarEl?.classList.toggle("d-none", !hasPhotos);
+
+            if (addBtnEl) {
+                addBtnEl.classList.toggle("d-none", items.length >= maxPhotos);
+            }
+            if (clearBtnEl) {
+                clearBtnEl.classList.toggle("d-none", items.length === 0);
+            }
+            if (resetBtnEl) {
+                resetBtnEl.classList.toggle("d-none", !hasChangedFromOriginal());
+            }
+
+            if (!gridEl) {
+                return;
+            }
+
+            gridEl.replaceChildren();
+            if (!hasPhotos) {
+                return;
+            }
+
+            items.forEach(function (item, index) {
+                const tile = document.createElement("div");
+                tile.className = `photo-uploader__tile${index === 0 ? " is-cover" : ""}`;
+                tile.dataset.photoIndex = String(index);
+                if (items.length > 1) {
+                    tile.draggable = true;
+                }
+
+                const img = document.createElement("img");
+                img.src = item.src;
+                img.alt = index === 0 ? "Cover photo preview" : `Product photo ${index + 1}`;
+                img.draggable = false;
+                img.addEventListener("error", function onErr() {
+                    img.removeEventListener("error", onErr);
+                    img.src = "images/no-image.jpg";
+                });
+
+                const topBar = document.createElement("div");
+                topBar.className = "photo-uploader__tile-top";
+
+                if (index === 0) {
+                    const coverBadge = document.createElement("span");
+                    coverBadge.className = "photo-uploader__cover-badge";
+                    coverBadge.innerHTML = '<i class="bi bi-star-fill" aria-hidden="true"></i> Cover';
+                    topBar.append(coverBadge);
+                } else {
+                    const coverBtn = document.createElement("button");
+                    coverBtn.type = "button";
+                    coverBtn.className = "photo-uploader__set-cover";
+                    coverBtn.title = "Set as cover photo";
+                    coverBtn.setAttribute("aria-label", `Set photo ${index + 1} as cover`);
+                    coverBtn.innerHTML = '<i class="bi bi-star" aria-hidden="true"></i> Set Cover';
+                    coverBtn.addEventListener("click", function (event) {
+                        event.stopPropagation();
+                        setAsCover(index);
+                    });
+                    topBar.append(coverBtn);
+                }
+
+                const removeBtn = document.createElement("button");
+                removeBtn.type = "button";
+                removeBtn.className = "photo-uploader__remove";
+                removeBtn.title = "Remove photo";
+                removeBtn.setAttribute("aria-label", `Remove photo ${index + 1}`);
+                removeBtn.innerHTML = '<i class="bi bi-x-lg" aria-hidden="true"></i>';
+                removeBtn.addEventListener("click", function (event) {
+                    event.stopPropagation();
+                    removeAt(index);
+                });
+                topBar.append(removeBtn);
+
+                const bottomBar = document.createElement("div");
+                bottomBar.className = "photo-uploader__tile-bottom";
+                const orderBadge = document.createElement("span");
+                orderBadge.className = "photo-uploader__order";
+                orderBadge.textContent = `#${index + 1}`;
+                bottomBar.append(orderBadge);
+
+                if (mode === "edit" && item.kind === "new") {
+                    const newTag = document.createElement("span");
+                    newTag.className = "photo-uploader__new-tag";
+                    newTag.textContent = "New";
+                    bottomBar.append(newTag);
+                }
+
+                if (items.length > 1) {
+                    tile.addEventListener("dragstart", function (event) {
+                        dragSourceIndex = index;
+                        tile.classList.add("is-dragging");
+                        if (event.dataTransfer) {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/plain", String(index));
+                        }
+                    });
+                    tile.addEventListener("dragend", function () {
+                        dragSourceIndex = null;
+                        tile.classList.remove("is-dragging");
+                        gridEl.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
+                    });
+                    tile.addEventListener("dragover", function (event) {
+                        if (dragSourceIndex === null) {
+                            return;
+                        }
+                        event.preventDefault();
+                        if (dragSourceIndex !== index) {
+                            tile.classList.add("is-drop-target");
+                        }
+                    });
+                    tile.addEventListener("dragleave", function () {
+                        tile.classList.remove("is-drop-target");
+                    });
+                    tile.addEventListener("drop", function (event) {
+                        if (dragSourceIndex === null) {
+                            return;
+                        }
+                        event.preventDefault();
+                        event.stopPropagation();
+                        tile.classList.remove("is-drop-target");
+                        const from = dragSourceIndex;
+                        dragSourceIndex = null;
+                        moveItem(from, index);
+                    });
+                }
+
+                tile.append(img, topBar, bottomBar);
+                gridEl.append(tile);
+            });
+
+            if (items.length < maxPhotos) {
+                const remaining = maxPhotos - items.length;
+                const secondaryCount = Math.max(0, items.length - 1);
+                const spanFullRow = secondaryCount % 2 === 0;
+                const addTile = document.createElement("button");
+                addTile.type = "button";
+                addTile.className = `photo-uploader__add-tile${spanFullRow ? " is-wide" : ""}`;
+                addTile.innerHTML = spanFullRow
+                    ? `<i class="bi bi-plus-circle-fill" aria-hidden="true"></i><span>Add another photo</span><small>${remaining} slot${remaining === 1 ? "" : "s"} left</small>`
+                    : `<i class="bi bi-plus-circle-fill" aria-hidden="true"></i><span>Add photo</span><small>${remaining} left</small>`;
+                addTile.addEventListener("click", openPicker);
+                gridEl.append(addTile);
+            }
+        }
+
+        if (inputEl) {
+            inputEl.addEventListener("change", function () {
+                if (inputEl.files && inputEl.files.length > 0) {
+                    addFiles(inputEl.files);
+                }
+                inputEl.value = "";
+            });
+        }
+
+        if (emptyEl) {
+            emptyEl.addEventListener("click", openPicker);
+            emptyEl.addEventListener("keydown", function (event) {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    openPicker();
+                }
+            });
+        }
+
+        addBtnEl?.addEventListener("click", openPicker);
+
+        clearBtnEl?.addEventListener("click", function () {
+            clearAllItems();
+            setFeedback("");
+            render();
+        });
+
+        resetBtnEl?.addEventListener("click", function () {
+            loadExisting(originalExistingPaths);
+        });
+
+        if (rootEl) {
+            const isExternalFileDrag = function (event) {
+                if (dragSourceIndex !== null) {
+                    return false;
+                }
+                const types = Array.from(event.dataTransfer?.types || []);
+                return types.includes("Files");
+            };
+
+            ["dragenter", "dragover"].forEach(function (evtName) {
+                rootEl.addEventListener(evtName, function (event) {
+                    if (!isExternalFileDrag(event)) {
+                        return;
+                    }
+                    event.preventDefault();
+                    rootEl.classList.add("is-dragover");
+                });
+            });
+
+            rootEl.addEventListener("dragleave", function (event) {
+                if (!rootEl.contains(event.relatedTarget)) {
+                    rootEl.classList.remove("is-dragover");
+                }
+            });
+
+            rootEl.addEventListener("drop", function (event) {
+                rootEl.classList.remove("is-dragover");
+                if (!isExternalFileDrag(event)) {
+                    return;
+                }
+                event.preventDefault();
+                if (event.dataTransfer?.files?.length) {
+                    addFiles(event.dataTransfer.files);
+                }
+            });
+        }
+
+        function loadExisting(paths) {
+            clearAllItems();
+            const cleanPaths = Array.isArray(paths)
+                ? paths.filter((p) => typeof p === "string" && p.trim() !== "" && p !== "images/no-image.jpg").slice(0, maxPhotos)
+                : [];
+            originalExistingPaths = cleanPaths.slice();
+            items = cleanPaths.map(function (path) {
+                return {
+                    id: nextId++,
+                    kind: "existing",
+                    path,
+                    src: path
+                };
+            });
+            setFeedback("");
+            render();
+        }
+
+        function reset() {
+            clearAllItems();
+            originalExistingPaths = [];
+            if (inputEl) {
+                inputEl.value = "";
+            }
+            setFeedback("");
+            render();
+        }
+
+        function appendToFormData(formData) {
+            formData.delete("images[]");
+            formData.delete("photo_manifest");
+
+            if (mode === "edit") {
+                const manifest = [];
+                let newIndex = 0;
+                items.forEach(function (item) {
+                    if (item.kind === "existing") {
+                        manifest.push({ type: "existing", path: item.path });
+                    } else if (item.kind === "new" && item.file) {
+                        formData.append("images[]", item.file);
+                        manifest.push({ type: "new", index: newIndex });
+                        newIndex += 1;
+                    }
+                });
+                formData.set("photo_manifest", JSON.stringify(manifest));
+            } else {
+                items.forEach(function (item) {
+                    if (item.kind === "new" && item.file) {
+                        formData.append("images[]", item.file);
+                    }
+                });
+            }
+        }
+
+        render();
+
+        return {
+            getCount: () => items.length,
+            loadExisting,
+            reset,
+            setFeedback,
+            appendToFormData
+        };
+    }
+
     function setupItemListing() {
-        const imageInput = document.getElementById("itemImage");
-        const preview = document.getElementById("imagePreview");
-        const previewContainer = document.getElementById("imagePreviewContainer");
-        const dropPlaceholder = document.getElementById("imageDropPlaceholder");
-        const dropzone = document.getElementById("postItemDropzone");
         const descriptionInput = document.getElementById("itemDescription");
         const descriptionCount = document.getElementById("itemDescriptionCount");
         const status = document.getElementById("itemSubmitStatus");
@@ -1012,18 +1608,41 @@
         const priceInput = document.getElementById("itemPrice");
         const priceLabel = document.getElementById("itemPriceLabel");
         const priceHint = document.getElementById("itemPriceHint");
-        const photoCount = document.getElementById("itemPhotoCount");
-        const thumbnails = document.getElementById("imageThumbnailsPreview");
-        let previewUrls = [];
+
+        const photoManager = document.getElementById("postPhotoUploader")
+            ? createListingPhotoManager({
+                rootEl: document.getElementById("postPhotoUploader"),
+                inputEl: document.getElementById("itemImage"),
+                emptyEl: document.getElementById("postPhotoEmpty"),
+                gridEl: document.getElementById("postPhotoGrid"),
+                toolbarEl: document.getElementById("postPhotoToolbar"),
+                addBtnEl: document.getElementById("postPhotoAddBtn"),
+                clearBtnEl: document.getElementById("postPhotoClearBtn"),
+                countEl: document.getElementById("itemPhotoCount"),
+                feedbackEl: document.getElementById("postPhotoFeedback"),
+                maxPhotos: 5,
+                mode: "create"
+            })
+            : null;
 
         function updatePriceRequirement() {
-            const optionalPrice = ["Trading", "Borrowing"].includes(transactionTypeInput?.value);
+            const txType = transactionTypeInput?.value || "Selling";
+            const optionalPrice = ["Trading", "Borrowing"].includes(txType);
             if (priceInput) {
                 priceInput.required = !optionalPrice;
                 priceInput.min = optionalPrice ? "0" : "0.01";
                 priceInput.placeholder = optionalPrice ? "Optional" : "0.00";
             }
-            priceLabel?.classList.toggle("text-muted", optionalPrice);
+            if (priceLabel) {
+                if (txType === "Renting") {
+                    priceLabel.textContent = "Rental Fee";
+                } else if (optionalPrice) {
+                    priceLabel.textContent = "Fee / Value (optional)";
+                } else {
+                    priceLabel.textContent = "Price";
+                }
+                priceLabel.classList.toggle("text-muted", optionalPrice);
+            }
             priceHint?.classList.toggle("d-none", !optionalPrice);
         }
 
@@ -1038,102 +1657,6 @@
             }
             status.textContent = message;
             status.className = `alert alert-${variant} mt-3 mb-0`;
-        }
-
-        function resetPreview() {
-            previewUrls.forEach((url) => URL.revokeObjectURL(url));
-            previewUrls = [];
-            if (preview) {
-                preview.src = "";
-            }
-            previewContainer?.classList.add("d-none");
-            dropPlaceholder?.classList.remove("d-none");
-            thumbnails?.replaceChildren();
-            thumbnails?.classList.add("d-none");
-            if (photoCount) {
-                photoCount.textContent = "0 / 5";
-            }
-        }
-
-        function showImagePreviews(files) {
-            const selectedFiles = Array.from(files || []);
-            if (!selectedFiles.length) {
-                resetPreview();
-                return;
-            }
-
-            if (selectedFiles.length > 5) {
-                setItemStatus("Choose up to 5 photos.", "danger");
-                imageInput.value = "";
-                resetPreview();
-                return;
-            }
-
-            const invalidFile = selectedFiles.find(function (file) {
-                return !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-                    file.size < 1 || file.size > 2 * 1024 * 1024;
-            });
-            if (invalidFile) {
-                setItemStatus("Each photo must be a JPG, PNG, or WEBP file smaller than 2MB.", "danger");
-                imageInput.value = "";
-                resetPreview();
-                return;
-            }
-
-            setItemStatus("", "info");
-            resetPreview();
-            if (photoCount) {
-                photoCount.textContent = `${selectedFiles.length} / 5`;
-            }
-            selectedFiles.forEach(function (file, index) {
-                const url = URL.createObjectURL(file);
-                previewUrls.push(url);
-                if (index === 0 && preview) {
-                    preview.src = url;
-                    previewContainer?.classList.remove("d-none");
-                    dropPlaceholder?.classList.add("d-none");
-                }
-                if (thumbnails) {
-                    const thumbnail = document.createElement("img");
-                    thumbnail.src = url;
-                    thumbnail.alt = `Selected photo ${index + 1}`;
-                    thumbnails.append(thumbnail);
-                }
-            });
-            thumbnails?.classList.toggle("d-none", selectedFiles.length < 2);
-        }
-
-        if (imageInput && preview && previewContainer) {
-            imageInput.addEventListener("change", function () {
-                showImagePreviews(imageInput.files);
-            });
-        }
-
-        if (dropzone && imageInput) {
-            ["dragenter", "dragover"].forEach(function (eventName) {
-                dropzone.addEventListener(eventName, function (event) {
-                    event.preventDefault();
-                    dropzone.classList.add("is-dragover");
-                });
-            });
-
-            ["dragleave", "drop"].forEach(function (eventName) {
-                dropzone.addEventListener(eventName, function (event) {
-                    event.preventDefault();
-                    dropzone.classList.remove("is-dragover");
-                });
-            });
-
-            dropzone.addEventListener("drop", function (event) {
-                const droppedFiles = Array.from(event.dataTransfer?.files || []);
-                if (!droppedFiles.length) {
-                    return;
-                }
-                const dataTransfer = new DataTransfer();
-                droppedFiles.forEach((file) => dataTransfer.items.add(file));
-                imageInput.files = dataTransfer.files;
-                showImagePreviews(imageInput.files);
-            });
         }
 
         transactionTypeInput?.addEventListener("change", updatePriceRequirement);
@@ -1163,7 +1686,6 @@
             const price = priceInput.value.trim();
             const condition = document.getElementById("itemCondition").value;
             const description = document.getElementById("itemDescription").value.trim();
-            const selectedFiles = Array.from(imageInput?.files || []);
             const transactionType = transactionTypeInput?.value || "Selling";
             const submitButton = form.querySelector('button[type="submit"]');
 
@@ -1181,29 +1703,24 @@
                 return;
             }
 
-            if (!selectedFiles.length) {
-                setItemStatus("Please upload at least one product photo.", "danger");
+            if (!photoManager || photoManager.getCount() < 1) {
+                setItemStatus("Please add at least one product photo.", "danger");
                 return;
             }
 
-            if (selectedFiles.length > 5 || selectedFiles.some(function (file) {
-                return !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-                    file.size < 1 || file.size > 2 * 1024 * 1024;
-            })) {
-                setItemStatus("Upload up to 5 JPG, PNG, or WEBP photos, each smaller than 2MB.", "danger");
-                return;
-            }
-
-            setItemStatus("Publishing your listing…", "info");
+            setItemStatus("Submitting your listing for admin approval…", "info");
             if (submitButton) {
                 submitButton.disabled = true;
             }
+
+            const formData = new FormData(form);
+            photoManager.appendToFormData(formData);
 
             try {
                 const response = await fetch("api/products.php", {
                     method: "POST",
                     headers: { "X-CSRF-Token": form.dataset.csrfToken || "" },
-                    body: new FormData(form)
+                    body: formData
                 });
                 const rawBody = await response.text();
                 let result = null;
@@ -1213,14 +1730,14 @@
                     throw new Error("Server returned an unexpected response while saving your listing.");
                 }
                 if (!response.ok || !result.success || !result.product) {
-                    throw new Error(result.message || "Your listing could not be published.");
+                    throw new Error(result.message || "Your listing could not be submitted.");
                 }
 
-                products.unshift(result.product);
-                displayProducts(products);
-                displayFeaturedProducts();
+                const confirmationMessage = result.message ||
+                    "Your listing has been submitted and is pending admin approval before appearing in the marketplace.";
+
                 form.reset();
-                resetPreview();
+                photoManager.reset();
                 updatePriceRequirement();
                 if (descriptionCount) {
                     descriptionCount.textContent = "0 / 5000";
@@ -1232,14 +1749,16 @@
                 }
 
                 if (document.getElementById("myListingsContainer")) {
-                    window.dispatchEvent(new CustomEvent("pupmarket:listing-created"));
+                    window.dispatchEvent(new CustomEvent("pupmarket:listing-created", {
+                        detail: { message: confirmationMessage }
+                    }));
                 } else {
-                    window.location.href = "products.php";
+                    window.location.href = "my_listings.php?submitted=1";
                 }
             } catch (error) {
                 console.error("Marketplace listing could not be saved.", error);
                 setItemStatus(
-                    error instanceof Error ? error.message : "Your listing could not be published.",
+                    error instanceof Error ? error.message : "Your listing could not be submitted.",
                     "danger"
                 );
             } finally {
@@ -1259,6 +1778,10 @@
 
         const status = document.getElementById("myListingsStatus");
         const emptyState = document.getElementById("myListingsEmpty");
+        const emptyTitle = document.getElementById("myListingsEmptyTitle");
+        const emptySubtitle = document.getElementById("myListingsEmptySubtitle");
+        const emptyCta = document.getElementById("myListingsEmptyCta");
+        const filterBar = document.getElementById("myListingsFilterBar");
         const pagination = document.getElementById("myListingsPagination");
         const pageStatus = document.getElementById("myListingsPageStatus");
         const previousButton = document.getElementById("myListingsPrevious");
@@ -1270,23 +1793,29 @@
         const editPriceHint = document.getElementById("editListingPriceHint");
         const editDescription = document.getElementById("editListingDescription");
         const editDescriptionCount = document.getElementById("editListingDescriptionCount");
-        const editImageInput = document.getElementById("editListingImage");
-        const editDropzone = document.getElementById("editListingDropzone");
-        const editPhotoCount = document.getElementById("editListingPhotoCount");
-        const editPlaceholder = document.getElementById("editImageDropPlaceholder");
-        const editPreviewContainer = document.getElementById("editImagePreviewContainer");
-        const editPreviewImg = document.getElementById("editImagePreview");
-        const editThumbsContainer = document.getElementById("editImageThumbnailsPreview");
         const editSubmitStatus = document.getElementById("editListingSubmitStatus");
+        const editRejectionNotice = document.getElementById("editListingRejectionNotice");
+        const editSubmitBtn = document.getElementById("editListingSubmitBtn");
         let listings = [];
         let currentPage = 1;
         let totalPages = 1;
-        let editPreviewUrls = [];
+        let activeStatusFilter = "all";
 
-        function revokeEditPreviewUrls() {
-            editPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
-            editPreviewUrls = [];
-        }
+        const editPhotoManager = document.getElementById("editPhotoUploader")
+            ? createListingPhotoManager({
+                rootEl: document.getElementById("editPhotoUploader"),
+                inputEl: document.getElementById("editListingImage"),
+                emptyEl: document.getElementById("editPhotoEmpty"),
+                gridEl: document.getElementById("editPhotoGrid"),
+                toolbarEl: document.getElementById("editPhotoToolbar"),
+                addBtnEl: document.getElementById("editPhotoAddBtn"),
+                resetBtnEl: document.getElementById("editPhotoResetBtn"),
+                countEl: document.getElementById("editListingPhotoCount"),
+                feedbackEl: document.getElementById("editPhotoFeedback"),
+                maxPhotos: 5,
+                mode: "edit"
+            })
+            : null;
 
         function setEditModalStatus(message, type = "info") {
             if (!editSubmitStatus) {
@@ -1299,44 +1828,6 @@
             }
             editSubmitStatus.textContent = message;
             editSubmitStatus.className = `alert alert-${type} mt-3 mb-0`;
-        }
-
-        function renderEditPhotoPreviewUrls(urls) {
-            const list = Array.isArray(urls) ? urls.filter(Boolean).slice(0, 5) : [];
-            if (editPhotoCount) {
-                editPhotoCount.textContent = `${list.length} / 5`;
-            }
-            if (!editPlaceholder || !editPreviewContainer || !editPreviewImg || !editThumbsContainer) {
-                return;
-            }
-            if (list.length === 0) {
-                editPlaceholder.classList.remove("d-none");
-                editPreviewContainer.classList.add("d-none");
-                editPreviewImg.src = "";
-                editThumbsContainer.replaceChildren();
-                editThumbsContainer.classList.add("d-none");
-                return;
-            }
-            editPlaceholder.classList.add("d-none");
-            editPreviewContainer.classList.remove("d-none");
-            editPreviewImg.src = list[0];
-            editThumbsContainer.replaceChildren();
-            if (list.length > 1) {
-                list.forEach((src, index) => {
-                    const thumb = document.createElement("img");
-                    thumb.src = src;
-                    thumb.alt = `Photo ${index + 1}`;
-                    thumb.addEventListener("click", (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        editPreviewImg.src = src;
-                    });
-                    editThumbsContainer.append(thumb);
-                });
-                editThumbsContainer.classList.remove("d-none");
-            } else {
-                editThumbsContainer.classList.add("d-none");
-            }
         }
 
         function updateEditDescriptionCount() {
@@ -1366,41 +1857,13 @@
 
         editTransactionType?.addEventListener("change", updateEditPriceRequirement);
         editDescription?.addEventListener("input", updateEditDescriptionCount);
-        editImageInput?.addEventListener("change", function () {
-            revokeEditPreviewUrls();
-            const files = Array.from(editImageInput.files || []).slice(0, 5);
-            if (files.length === 0) {
-                return;
-            }
-            editPreviewUrls = files.map((file) => URL.createObjectURL(file));
-            renderEditPhotoPreviewUrls(editPreviewUrls);
-        });
-        if (editDropzone && editImageInput) {
-            ["dragenter", "dragover"].forEach((evt) => {
-                editDropzone.addEventListener(evt, (e) => {
-                    e.preventDefault();
-                    editDropzone.classList.add("is-dragover");
-                });
-            });
-            ["dragleave", "drop"].forEach((evt) => {
-                editDropzone.addEventListener(evt, (e) => {
-                    e.preventDefault();
-                    editDropzone.classList.remove("is-dragover");
-                });
-            });
-            editDropzone.addEventListener("drop", (e) => {
-                const dropped = e.dataTransfer?.files;
-                if (dropped && dropped.length > 0) {
-                    const dt = new DataTransfer();
-                    Array.from(dropped).slice(0, 5).forEach((f) => dt.items.add(f));
-                    editImageInput.files = dt.files;
-                    editImageInput.dispatchEvent(new Event("change"));
-                }
-            });
-        }
         modalElement?.addEventListener("hidden.bs.modal", function () {
-            revokeEditPreviewUrls();
+            editPhotoManager?.reset();
             setEditModalStatus("");
+            if (editRejectionNotice) {
+                editRejectionNotice.textContent = "";
+                editRejectionNotice.classList.add("d-none");
+            }
         });
         updateEditPriceRequirement();
 
@@ -1412,19 +1875,86 @@
             status.className = `alert alert-${type}`;
         }
 
+        function updateStatusCountBadges(counts) {
+            if (!counts || !filterBar) {
+                return;
+            }
+            ["all", "pending", "approved", "rejected"].forEach(function (key) {
+                const badge = filterBar.querySelector(`[data-status-count="${key}"]`);
+                if (badge) {
+                    badge.textContent = String(Number(counts[key] || 0));
+                }
+            });
+        }
+
         function makeManagedCard(product) {
             const column = createProductCard(product);
+            const card = column.querySelector(".product-card");
             const body = column.querySelector(".card-body");
             body.querySelector("button[data-product-id]")?.remove();
+
+            const photoCount = Array.isArray(product.images) ? product.images.length : 1;
+            if (card && photoCount > 1) {
+                card.classList.add("position-relative");
+                const photoBadge = document.createElement("span");
+                photoBadge.className = "listing-photo-count-pill";
+                photoBadge.innerHTML = `<i class="bi bi-images" aria-hidden="true"></i> ${photoCount}`;
+                card.prepend(photoBadge);
+            }
+
+            const approvalStatus = product.approvalStatus || "approved";
+            const statusMeta = {
+                pending: {
+                    cls: "listing-approval-badge--pending",
+                    icon: "bi-hourglass-split",
+                    label: "Pending Approval"
+                },
+                approved: {
+                    cls: "listing-approval-badge--approved",
+                    icon: "bi-check-circle-fill",
+                    label: "Approved · Live"
+                },
+                rejected: {
+                    cls: "listing-approval-badge--rejected",
+                    icon: "bi-x-circle-fill",
+                    label: "Rejected"
+                }
+            }[approvalStatus] || {
+                cls: "listing-approval-badge--approved",
+                icon: "bi-check-circle-fill",
+                label: "Approved"
+            };
+
+            const statusRow = document.createElement("div");
+            statusRow.className = "listing-approval-row mb-2";
+            const statusPill = document.createElement("span");
+            statusPill.className = `listing-approval-badge ${statusMeta.cls}`;
+            statusPill.innerHTML = `<i class="bi ${statusMeta.icon}" aria-hidden="true"></i> ${statusMeta.label}`;
+            statusRow.append(statusPill);
+            body.prepend(statusRow);
+
+            if (approvalStatus === "pending") {
+                const pendingNote = document.createElement("p");
+                pendingNote.className = "listing-status-note listing-status-note--pending";
+                pendingNote.textContent = "Waiting for admin approval before appearing in the public marketplace.";
+                body.append(pendingNote);
+            } else if (approvalStatus === "rejected") {
+                const rejectionNote = document.createElement("p");
+                rejectionNote.className = "listing-status-note listing-status-note--rejected";
+                rejectionNote.textContent = product.approvalNote
+                    ? `Admin note: ${product.approvalNote}`
+                    : "This listing was not approved. Edit and save to resubmit for review.";
+                body.append(rejectionNote);
+            }
 
             const actions = document.createElement("div");
             actions.className = "listing-management-actions";
 
             const editButton = document.createElement("button");
             editButton.type = "button";
-            editButton.className = "btn btn-outline-pup";
+            editButton.className = approvalStatus === "rejected" ? "btn btn-pup" : "btn btn-outline-pup";
             editButton.dataset.editListing = String(product.listingId);
-            editButton.textContent = "Edit";
+            editButton.textContent = approvalStatus === "rejected" ? "Edit & Resubmit" : "Edit";
 
             const deleteButton = document.createElement("button");
             deleteButton.type = "button";
@@ -1445,6 +1975,9 @@
                     page: String(page),
                     per_page: "12"
                 });
+                if (activeStatusFilter !== "all") {
+                    params.set("approval_status", activeStatusFilter);
+                }
                 const response = await fetch(`api/products.php?${params.toString()}`, {
                     headers: { "Accept": "application/json" }
                 });
@@ -1461,9 +1994,23 @@
                 listings = result.products;
                 currentPage = Number(result.pagination.page);
                 totalPages = Number(result.pagination.totalPages);
+                updateStatusCountBadges(result.statusCounts);
                 container.replaceChildren(...listings.map(makeManagedCard));
                 const isEmpty = Number(result.pagination.total) === 0;
-                emptyState?.classList.toggle("d-none", !isEmpty);
+                if (emptyState) {
+                    emptyState.classList.toggle("d-none", !isEmpty);
+                    if (isEmpty && emptyTitle && emptySubtitle) {
+                        const emptyCopy = {
+                            all: ["You have no listings yet", "Post an item to submit it for admin approval.", true],
+                            pending: ["No listings pending approval", "Any new listing you submit will appear here while awaiting review.", true],
+                            approved: ["No approved listings yet", "Once an admin approves your submitted listings, they will appear here.", false],
+                            rejected: ["No rejected listings", "Listings that need changes from an admin review appear here.", false]
+                        }[activeStatusFilter] || ["No listings found", "", false];
+                        emptyTitle.textContent = emptyCopy[0];
+                        emptySubtitle.textContent = emptyCopy[1];
+                        emptyCta?.classList.toggle("d-none", !emptyCopy[2]);
+                    }
+                }
                 pagination?.classList.toggle("d-none", totalPages <= 1);
                 if (pageStatus) {
                     pageStatus.textContent =
@@ -1488,6 +2035,24 @@
                 );
             }
         }
+
+        filterBar?.addEventListener("click", function (event) {
+            const btn = event.target.closest("[data-my-status-filter]");
+            if (!btn) {
+                return;
+            }
+            const nextFilter = btn.dataset.myStatusFilter || "all";
+            if (nextFilter === activeStatusFilter) {
+                return;
+            }
+            activeStatusFilter = nextFilter;
+            filterBar.querySelectorAll("[data-my-status-filter]").forEach(function (pill) {
+                const active = pill.dataset.myStatusFilter === activeStatusFilter;
+                pill.classList.toggle("active", active);
+                pill.setAttribute("aria-selected", active ? "true" : "false");
+            });
+            loadListings(1);
+        });
 
         function sendListingAction(formData) {
             return fetch("api/products.php", {
@@ -1520,12 +2085,30 @@
                 editForm.querySelector('[name="price"]').value = String(listing.price);
                 editForm.querySelector('[name="condition"]').value = listing.condition;
                 editForm.querySelector('[name="description"]').value = listing.description;
-                editForm.querySelector('[name="images[]"]').value = "";
-                revokeEditPreviewUrls();
+
                 const existingImages = Array.isArray(listing.images) && listing.images.length
                     ? listing.images
                     : (listing.image ? [listing.image] : []);
-                renderEditPhotoPreviewUrls(existingImages);
+                editPhotoManager?.loadExisting(existingImages);
+
+                const isRejected = listing.approvalStatus === "rejected";
+                if (editRejectionNotice) {
+                    if (isRejected) {
+                        editRejectionNotice.textContent = listing.approvalNote
+                            ? `Rejected by admin: ${listing.approvalNote} — Save your changes to resubmit for approval.`
+                            : "This listing was rejected. Save your changes to resubmit it for admin approval.";
+                        editRejectionNotice.classList.remove("d-none");
+                    } else {
+                        editRejectionNotice.textContent = "";
+                        editRejectionNotice.classList.add("d-none");
+                    }
+                }
+                if (editSubmitBtn) {
+                    editSubmitBtn.innerHTML = isRejected
+                        ? '<i class="bi bi-send-check me-1"></i> Save &amp; Resubmit'
+                        : '<i class="bi bi-check-lg me-1"></i> Save Changes';
+                }
+
                 updateEditDescriptionCount();
                 updateEditPriceRequirement();
                 setEditModalStatus("");
@@ -1540,7 +2123,18 @@
 
             const listingId = deleteButton.dataset.deleteListing;
             const listing = listings.find((item) => String(item.listingId) === listingId);
-            if (!listing || !window.confirm(`Delete "${listing.name}"? This cannot be undone.`)) {
+            if (!listing) {
+                return;
+            }
+            const confirmed = await window.IskoFindsDialog.confirm({
+                title: "Delete Listing",
+                message: `Delete "${listing.name}"?`,
+                detail: "This listing and its photos will be permanently removed. This cannot be undone.",
+                confirmText: "Delete Listing",
+                variant: "danger",
+                icon: "bi-trash3-fill"
+            });
+            if (!confirmed) {
                 return;
             }
 
@@ -1567,17 +2161,23 @@
             if (!editForm.reportValidity()) {
                 return;
             }
+            if (!editPhotoManager || editPhotoManager.getCount() < 1) {
+                setEditModalStatus("Please keep or add at least one product photo.", "danger");
+                return;
+            }
 
             const submitButton = editForm.querySelector('button[type="submit"]');
             submitButton.disabled = true;
             setEditModalStatus("Saving changes…", "info");
             const formData = new FormData(editForm);
             formData.set("action", "update");
+            editPhotoManager.appendToFormData(formData);
             try {
-                await sendListingAction(formData);
+                const result = await sendListingAction(formData);
                 bootstrap.Modal.getInstance(modalElement)?.hide();
                 editForm.reset();
-                await loadListings(currentPage, "Listing updated.");
+                editPhotoManager.reset();
+                await loadListings(currentPage, result.message || "Listing updated.");
             } catch (error) {
                 console.error("Marketplace listing could not be updated.", error);
                 setEditModalStatus(
@@ -1600,11 +2200,31 @@
             }
         });
 
-        window.addEventListener("pupmarket:listing-created", function () {
-            loadListings(1, "Listing published.");
+        window.addEventListener("pupmarket:listing-created", function (event) {
+            if (activeStatusFilter === "approved" || activeStatusFilter === "rejected") {
+                activeStatusFilter = "all";
+                filterBar?.querySelectorAll("[data-my-status-filter]").forEach(function (pill) {
+                    const active = pill.dataset.myStatusFilter === "all";
+                    pill.classList.toggle("active", active);
+                    pill.setAttribute("aria-selected", active ? "true" : "false");
+                });
+            }
+            const msg = event.detail?.message ||
+                "Listing submitted for admin approval. It will appear in the marketplace once approved.";
+            loadListings(1, msg);
         });
 
-        loadListings(1);
+        const urlParams = new URLSearchParams(window.location.search);
+        let initialBanner = "";
+        if (urlParams.get("submitted") === "1") {
+            initialBanner = "Your listing has been submitted for admin approval! It will appear in the public marketplace once approved.";
+            urlParams.delete("submitted");
+            const nextQuery = urlParams.toString();
+            const cleanUrl = window.location.pathname + (nextQuery ? `?${nextQuery}` : "") + window.location.hash;
+            window.history.replaceState({}, "", cleanUrl);
+        }
+
+        loadListings(1, initialBanner);
     }
 
     function createOtpRequester({ button, emailInput, statusEl, otpInput, endpoint, defaultLabel, resendLabel }) {
@@ -2011,12 +2631,18 @@
         container.append(detail);
     }
 
-    function createTransactionAction(label, action, transaction, csrfToken, onUpdated, variant) {
+    function createTransactionAction(label, action, transaction, csrfToken, onUpdated, variant, confirmOptions = null) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = `btn btn-sm ${variant}`;
         button.textContent = label;
         button.addEventListener("click", async function () {
+            if (confirmOptions) {
+                const confirmed = await window.IskoFindsDialog.confirm(confirmOptions);
+                if (!confirmed) {
+                    return;
+                }
+            }
             button.disabled = true;
             const formData = new FormData();
             formData.set("action", action);
@@ -2030,7 +2656,11 @@
                 await onUpdated(result.message);
             } catch (error) {
                 console.error("Transaction could not be updated.", error);
-                window.alert(error.message || "Unable to update this transaction.");
+                await window.IskoFindsDialog.alert({
+                    title: "Transaction Update Failed",
+                    message: error.message || "Unable to update this transaction.",
+                    variant: "danger"
+                });
                 button.disabled = false;
             }
         });
@@ -2093,13 +2723,47 @@
         }
         body.append(heading, details);
 
+        const queuedBehindCount = Number(transaction.queuedBehindCount || 0);
+        const backupWaitingCount = Number(transaction.backupWaitingCount || 0);
+        if (transaction.status === "pending" && queuedBehindCount > 0) {
+            const queueNotice = document.createElement("div");
+            queueNotice.className = "alert alert-warning py-2 px-3 small mt-3 mb-0 no-print";
+            if (transaction.viewerRole === "buyer") {
+                queueNotice.innerHTML =
+                    '<i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>' +
+                    '<strong>Queued Backup Request:</strong> Another transaction for this item is currently ongoing. You will be notified whether it is completed or falls through.';
+            } else if (transaction.otherAcceptedActive) {
+                queueNotice.innerHTML =
+                    '<i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>' +
+                    '<strong>Backup Request:</strong> Another transaction for this item is currently accepted. Complete or cancel it before accepting this request.';
+            } else {
+                queueNotice.innerHTML =
+                    '<i class="bi bi-people-fill me-1" aria-hidden="true"></i>' +
+                    '<strong>Backup Request:</strong> Submitted while an earlier pending request already existed for this item.';
+            }
+            body.append(queueNotice);
+        } else if (transaction.status === "accepted" && backupWaitingCount > 0) {
+            const waitNotice = document.createElement("div");
+            waitNotice.className = "alert alert-light border py-2 px-3 small mt-3 mb-0 no-print";
+            const plural = backupWaitingCount === 1 ? "backup buyer is" : "backup buyers are";
+            waitNotice.innerHTML =
+                `<i class="bi bi-people-fill text-warning me-1" aria-hidden="true"></i>` +
+                `<strong>${backupWaitingCount} ${plural} waiting:</strong> They will automatically be notified once this transaction is completed or cancelled.`;
+            body.append(waitNotice);
+        }
+
         const actions = document.createElement("div");
         actions.className = "d-flex flex-wrap align-items-center gap-2 mt-4 no-print";
         const buyerConfirmed = Boolean(transaction.buyerConfirmedAt);
         const sellerConfirmed = Boolean(transaction.sellerConfirmedAt);
         if (transaction.status === "pending" && transaction.viewerRole === "seller") {
+            const acceptButton = createTransactionAction("Accept", "accept", transaction, csrfToken, onUpdated, "btn-success");
+            if (transaction.otherAcceptedActive) {
+                acceptButton.disabled = true;
+                acceptButton.title = "Complete or cancel the accepted transaction for this listing first.";
+            }
             actions.append(
-                createTransactionAction("Accept", "accept", transaction, csrfToken, onUpdated, "btn-success"),
+                acceptButton,
                 createTransactionAction("Decline", "decline", transaction, csrfToken, onUpdated, "btn-outline-secondary")
             );
         } else if (transaction.status === "pending" && transaction.viewerRole === "buyer") {
@@ -2126,6 +2790,26 @@
                     )
                 );
             }
+            actions.append(
+                createTransactionAction(
+                    "Cancel transaction",
+                    "cancel",
+                    transaction,
+                    csrfToken,
+                    onUpdated,
+                    "btn-outline-danger",
+                    {
+                        title: "Cancel Ongoing Transaction",
+                        message: "Cancel this accepted transaction?",
+                        detail: backupWaitingCount > 0
+                            ? "The other participant will be notified, and waiting backup buyers will be notified that the item is available again."
+                            : "The other participant will be notified that this transaction was cancelled.",
+                        confirmText: "Cancel Transaction",
+                        variant: "danger",
+                        icon: "bi-x-circle-fill"
+                    }
+                )
+            );
         } else if (transaction.status === "completed") {
             const printButton = document.createElement("button");
             printButton.type = "button";
@@ -2143,6 +2827,14 @@
                 window.setTimeout(cleanup, 1000);
             });
             actions.append(printButton);
+        }
+        if (transaction.canChat && transaction.counterpartyUserId) {
+            const chatLink = document.createElement("a");
+            chatLink.href = `chats.php?transaction=${encodeURIComponent(String(transaction.transactionId))}`;
+            chatLink.className = "btn btn-sm btn-outline-pup";
+            const peerRoleLabel = transaction.viewerRole === "buyer" ? "Seller" : "Buyer";
+            chatLink.innerHTML = `<i class="bi bi-chat-dots-fill me-1" aria-hidden="true"></i>Chat ${peerRoleLabel}`;
+            actions.append(chatLink);
         }
         if (actions.childElementCount > 0) {
             body.append(actions);

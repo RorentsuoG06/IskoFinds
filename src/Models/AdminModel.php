@@ -41,6 +41,12 @@ class AdminModel extends Model
         "cancelled",
     ];
 
+    public const VALID_APPROVAL_STATUSES = [
+        "pending",
+        "approved",
+        "rejected",
+    ];
+
     public const VALID_YEAR_LEVELS = [
         "1st Year",
         "2nd Year",
@@ -75,7 +81,10 @@ class AdminModel extends Model
         $adminsTotal = (int) $this->scalar("SELECT COUNT(*) FROM users WHERE " . $this->adminCondition(true));
 
         $listingsTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings");
-        $listingsValue = (float) $this->scalar("SELECT COALESCE(SUM(price), 0) FROM marketplace_listings");
+        $listingsApproved = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'approved'");
+        $listingsPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'pending'");
+        $listingsRejected = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'rejected'");
+        $listingsValue = (float) $this->scalar("SELECT COALESCE(SUM(price), 0) FROM marketplace_listings WHERE approval_status = 'approved'");
 
         $txTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions");
         $txPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'pending'");
@@ -91,6 +100,11 @@ class AdminModel extends Model
         $pendingChatFlags = (int) $this->scalar("SELECT COUNT(*) FROM chat_flagged_messages WHERE status = 'pending'");
         $inquiriesTotal = (int) $this->scalar("SELECT COUNT(*) FROM inquiries");
 
+        $forumTotal = (int) $this->scalar("SELECT COUNT(*) FROM forum_posts");
+        $forumApproved = (int) $this->scalar("SELECT COUNT(*) FROM forum_posts WHERE approval_status = 'approved'");
+        $forumPending = (int) $this->scalar("SELECT COUNT(*) FROM forum_posts WHERE approval_status = 'pending'");
+        $forumRejected = (int) $this->scalar("SELECT COUNT(*) FROM forum_posts WHERE approval_status = 'rejected'");
+
         return [
             "users" => [
                 "total" => $usersTotal,
@@ -99,7 +113,16 @@ class AdminModel extends Model
             ],
             "listings" => [
                 "total" => $listingsTotal,
+                "approved" => $listingsApproved,
+                "pending" => $listingsPending,
+                "rejected" => $listingsRejected,
                 "total_value" => round($listingsValue, 2),
+            ],
+            "forum_posts" => [
+                "total" => $forumTotal,
+                "approved" => $forumApproved,
+                "pending" => $forumPending,
+                "rejected" => $forumRejected,
             ],
             "transactions" => [
                 "total" => $txTotal,
@@ -126,7 +149,7 @@ class AdminModel extends Model
         $pdo = $this->db();
 
         $recentListings = $pdo->query(
-            "SELECT l.listing_id, l.name, l.price,
+            "SELECT l.listing_id, l.name, l.price, l.approval_status,
                     c.name AS category, tt.name AS transaction_type, l.created_at,
                     u.full_name AS seller_name, u.username AS seller_username
              FROM marketplace_listings l
@@ -166,8 +189,11 @@ class AdminModel extends Model
         $params = [];
 
         if ($search !== "") {
-            $where[] = "(LOWER(full_name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(username) LIKE :q)";
-            $params[":q"] = "%" . strtolower($search) . "%";
+            $q = "%" . strtolower($search) . "%";
+            $where[] = "(LOWER(full_name) LIKE :q1 OR LOWER(email) LIKE :q2 OR LOWER(username) LIKE :q3)";
+            $params[":q1"] = $q;
+            $params[":q2"] = $q;
+            $params[":q3"] = $q;
         }
 
         if ($role === "admin") {
@@ -325,15 +351,20 @@ class AdminModel extends Model
         string $category = "all",
         string $txType = "all",
         int $page = 1,
-        int $perPage = 12
+        int $perPage = 12,
+        string $approvalStatus = "all"
     ): array {
         $pdo = $this->db();
         $where = [];
         $params = [];
 
         if ($search !== "") {
-            $where[] = "(LOWER(l.name) LIKE :q OR LOWER(l.description) LIKE :q OR LOWER(u.full_name) LIKE :q OR LOWER(u.username) LIKE :q)";
-            $params[":q"] = "%" . strtolower($search) . "%";
+            $q = "%" . strtolower($search) . "%";
+            $where[] = "(LOWER(l.name) LIKE :q1 OR LOWER(l.description) LIKE :q2 OR LOWER(u.full_name) LIKE :q3 OR LOWER(u.username) LIKE :q4)";
+            $params[":q1"] = $q;
+            $params[":q2"] = $q;
+            $params[":q3"] = $q;
+            $params[":q4"] = $q;
         }
         if ($category !== "all" && $category !== "") {
             $where[] = "c.name = :category";
@@ -343,13 +374,18 @@ class AdminModel extends Model
             $where[] = "tt.name = :tx_type";
             $params[":tx_type"] = $txType;
         }
+        if ($approvalStatus !== "all" && in_array($approvalStatus, self::VALID_APPROVAL_STATUSES, true)) {
+            $where[] = "l.approval_status = :approval_status";
+            $params[":approval_status"] = $approvalStatus;
+        }
 
         $whereSql = $where ? " WHERE " . implode(" AND ", $where) : "";
         $fromSql = " FROM marketplace_listings l
                      INNER JOIN users u ON u.user_id = l.seller_user_id
                      INNER JOIN listing_categories c ON c.category_id = l.category_id
                      INNER JOIN listing_conditions cond ON cond.condition_id = l.condition_id
-                     INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id";
+                     INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id
+                     LEFT JOIN users reviewer ON reviewer.user_id = l.reviewed_by_user_id";
 
         $countStmt = $pdo->prepare("SELECT COUNT(*)" . $fromSql . $whereSql);
         $countStmt->execute($params);
@@ -360,6 +396,8 @@ class AdminModel extends Model
         $sql = "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
                        tt.name AS transaction_type, c.name AS category,
                        cond.name AS item_condition, l.description,
+                       l.approval_status, l.approval_note, l.reviewed_at,
+                       reviewer.username AS reviewer_username,
                        COALESCE(
                            (SELECT i.image_path
                             FROM marketplace_listing_images i
@@ -369,7 +407,7 @@ class AdminModel extends Model
                            'images/no-image.jpg'
                        ) AS image_path,
                        l.created_at,
-                       u.full_name AS seller_name, u.username AS seller_username"
+                       u.full_name AS seller_name, u.username AS seller_username, u.email AS seller_email"
             . $fromSql . $whereSql . "
                 ORDER BY l.created_at DESC, l.listing_id DESC
                 LIMIT :limit OFFSET :offset";
@@ -382,13 +420,99 @@ class AdminModel extends Model
         $stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
         $stmt->execute();
 
+        $items = $stmt->fetchAll() ?: [];
+        $imagesMap = [];
+        $listingIds = array_map(static fn(array $r): int => (int) $r["listing_id"], $items);
+        if ($listingIds !== []) {
+            $placeholders = implode(",", array_fill(0, count($listingIds), "?"));
+            $imgStmt = $pdo->prepare(
+                "SELECT listing_id, image_path
+                 FROM marketplace_listing_images
+                 WHERE listing_id IN ({$placeholders})
+                 ORDER BY sort_order ASC, image_id ASC"
+            );
+            $imgStmt->execute($listingIds);
+            foreach ($imgStmt->fetchAll() ?: [] as $imgRow) {
+                $lid = (int) $imgRow["listing_id"];
+                $imagesMap[$lid][] = (string) $imgRow["image_path"];
+            }
+        }
+
+        foreach ($items as &$item) {
+            $lid = (int) $item["listing_id"];
+            $gallery = $imagesMap[$lid] ?? [];
+            if ($gallery === []) {
+                $gallery = [(string) ($item["image_path"] ?: "images/no-image.jpg")];
+            }
+            $item["images"] = $gallery;
+            $item["approval_status"] = (string) ($item["approval_status"] ?? "approved");
+            $item["approval_note"] = $item["approval_note"] !== null ? (string) $item["approval_note"] : "";
+            $item["created_at_formatted"] = !empty($item["created_at"])
+                ? \formatUtcTimestamp((string) $item["created_at"], "M j, Y · g:i A")
+                : "";
+            $item["reviewed_at_formatted"] = !empty($item["reviewed_at"])
+                ? \formatUtcTimestamp((string) $item["reviewed_at"], "M j, Y · g:i A")
+                : "";
+        }
+        unset($item);
+
         return [
-            "items" => $stmt->fetchAll() ?: [],
+            "items" => $items,
             "total" => $total,
             "page" => $page,
             "per_page" => $perPage,
             "total_pages" => $totalPages,
         ];
+    }
+
+    public function reviewListingApproval(
+        int $listingId,
+        string $decision,
+        int $adminUserId,
+        string $note = ""
+    ): ?array {
+        if (!in_array($decision, ["approved", "rejected"], true)) {
+            throw new InvalidArgumentException("Invalid approval decision.");
+        }
+
+        $pdo = $this->db();
+        $lookup = $pdo->prepare(
+            "SELECT l.listing_id, l.name, l.seller_user_id, l.approval_status,
+                    u.full_name AS seller_name, u.username AS seller_username, u.email AS seller_email
+             FROM marketplace_listings l
+             INNER JOIN users u ON u.user_id = l.seller_user_id
+             WHERE l.listing_id = :listing_id
+             LIMIT 1"
+        );
+        $lookup->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+        $lookup->execute();
+        $listing = $lookup->fetch();
+        if (!$listing) {
+            return null;
+        }
+
+        $cleanNote = trim($note);
+        if (mb_strlen($cleanNote, "UTF-8") > 500) {
+            $cleanNote = mb_substr($cleanNote, 0, 500, "UTF-8");
+        }
+
+        $stmt = $pdo->prepare(
+            "UPDATE marketplace_listings
+             SET approval_status = :approval_status,
+                 approval_note = :approval_note,
+                 reviewed_by_user_id = :reviewed_by_user_id,
+                 reviewed_at = CURRENT_TIMESTAMP
+             WHERE listing_id = :listing_id"
+        );
+        $stmt->bindValue(":approval_status", $decision, PDO::PARAM_STR);
+        $stmt->bindValue(":approval_note", $cleanNote !== "" ? $cleanNote : null, $cleanNote !== "" ? PDO::PARAM_STR : PDO::PARAM_NULL);
+        $stmt->bindValue(":reviewed_by_user_id", $adminUserId, PDO::PARAM_INT);
+        $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+        $stmt->execute();
+
+        $listing["approval_status"] = $decision;
+        $listing["approval_note"] = $cleanNote;
+        return $listing;
     }
 
     public function createListing(array $data): int
@@ -404,13 +528,25 @@ class AdminModel extends Model
             throw new InvalidArgumentException("Invalid category, condition, or transaction type.");
         }
 
+        $approvalStatus = (string) ($data["approval_status"] ?? "approved");
+        if (!in_array($approvalStatus, self::VALID_APPROVAL_STATUSES, true)) {
+            $approvalStatus = "approved";
+        }
+        $approvalNote = trim((string) ($data["approval_note"] ?? ""));
+        if (mb_strlen($approvalNote, "UTF-8") > 500) {
+            $approvalNote = mb_substr($approvalNote, 0, 500, "UTF-8");
+        }
+        $reviewerId = isset($data["reviewed_by_user_id"]) ? (int) $data["reviewed_by_user_id"] : null;
+
         $pdo->beginTransaction();
         try {
             $stmt = $pdo->prepare(
                 "INSERT INTO marketplace_listings
-                    (seller_user_id, name, price, transaction_type_id, category_id, condition_id, description)
+                    (seller_user_id, name, price, transaction_type_id, category_id, condition_id, description,
+                     approval_status, approval_note, reviewed_by_user_id, reviewed_at)
                  VALUES
-                    (:seller_user_id, :name, :price, :transaction_type_id, :category_id, :condition_id, :description){$returning}"
+                    (:seller_user_id, :name, :price, :transaction_type_id, :category_id, :condition_id, :description,
+                     :approval_status, :approval_note, :reviewed_by_user_id, " . ($approvalStatus === "pending" ? "NULL" : "CURRENT_TIMESTAMP") . "){$returning}"
             );
             $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
             $stmt->bindValue(":name", $data["name"], PDO::PARAM_STR);
@@ -419,6 +555,13 @@ class AdminModel extends Model
             $stmt->bindValue(":category_id", $categoryId, PDO::PARAM_INT);
             $stmt->bindValue(":condition_id", $conditionId, PDO::PARAM_INT);
             $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
+            $stmt->bindValue(":approval_status", $approvalStatus, PDO::PARAM_STR);
+            $stmt->bindValue(":approval_note", $approvalNote !== "" ? $approvalNote : null, $approvalNote !== "" ? PDO::PARAM_STR : PDO::PARAM_NULL);
+            if ($approvalStatus === "pending" || $reviewerId === null || $reviewerId < 1) {
+                $stmt->bindValue(":reviewed_by_user_id", null, PDO::PARAM_NULL);
+            } else {
+                $stmt->bindValue(":reviewed_by_user_id", $reviewerId, PDO::PARAM_INT);
+            }
             $stmt->execute();
 
             $listingId = $isPgsql ? (int) $stmt->fetchColumn() : (int) $pdo->lastInsertId();
@@ -455,8 +598,24 @@ class AdminModel extends Model
             throw new InvalidArgumentException("Invalid category, condition, or transaction type.");
         }
 
+        $hasApproval = isset($data["approval_status"]) && in_array((string) $data["approval_status"], self::VALID_APPROVAL_STATUSES, true);
+        $approvalStatus = $hasApproval ? (string) $data["approval_status"] : null;
+        $approvalNote = array_key_exists("approval_note", $data) ? trim((string) ($data["approval_note"] ?? "")) : null;
+        if ($approvalNote !== null && mb_strlen($approvalNote, "UTF-8") > 500) {
+            $approvalNote = mb_substr($approvalNote, 0, 500, "UTF-8");
+        }
+        $reviewerId = isset($data["reviewed_by_user_id"]) ? (int) $data["reviewed_by_user_id"] : null;
+
         $pdo->beginTransaction();
         try {
+            $approvalSql = "";
+            if ($hasApproval) {
+                $approvalSql = ", approval_status = :approval_status,
+                     approval_note = :approval_note,
+                     reviewed_by_user_id = :reviewed_by_user_id,
+                     reviewed_at = " . ($approvalStatus === "pending" ? "NULL" : "CURRENT_TIMESTAMP");
+            }
+
             $stmt = $pdo->prepare(
                 "UPDATE marketplace_listings
                  SET seller_user_id = :seller_user_id,
@@ -465,7 +624,7 @@ class AdminModel extends Model
                      transaction_type_id = :transaction_type_id,
                      category_id = :category_id,
                      condition_id = :condition_id,
-                     description = :description
+                     description = :description{$approvalSql}
                  WHERE listing_id = :listing_id"
             );
             $stmt->bindValue(":seller_user_id", (int) $data["seller_user_id"], PDO::PARAM_INT);
@@ -475,6 +634,16 @@ class AdminModel extends Model
             $stmt->bindValue(":category_id", $categoryId, PDO::PARAM_INT);
             $stmt->bindValue(":condition_id", $conditionId, PDO::PARAM_INT);
             $stmt->bindValue(":description", $data["description"], PDO::PARAM_STR);
+            if ($hasApproval) {
+                $stmt->bindValue(":approval_status", $approvalStatus, PDO::PARAM_STR);
+                $noteVal = $approvalNote !== null && $approvalNote !== "" ? $approvalNote : null;
+                $stmt->bindValue(":approval_note", $noteVal, $noteVal !== null ? PDO::PARAM_STR : PDO::PARAM_NULL);
+                if ($approvalStatus === "pending" || $reviewerId === null || $reviewerId < 1) {
+                    $stmt->bindValue(":reviewed_by_user_id", null, PDO::PARAM_NULL);
+                } else {
+                    $stmt->bindValue(":reviewed_by_user_id", $reviewerId, PDO::PARAM_INT);
+                }
+            }
             $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
             $ok = $stmt->execute();
 
@@ -525,6 +694,146 @@ class AdminModel extends Model
     {
         $stmt = $this->db()->prepare("DELETE FROM marketplace_listings WHERE listing_id = :listing_id");
         $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+        return $stmt->execute() && $stmt->rowCount() > 0;
+    }
+
+    public function listForumPosts(
+        string $search = "",
+        string $category = "all",
+        string $approvalStatus = "all",
+        int $page = 1,
+        int $perPage = 12
+    ): array {
+        $pdo = $this->db();
+        $where = [];
+        $params = [];
+
+        if ($search !== "") {
+            $q = "%" . strtolower($search) . "%";
+            $where[] = "(LOWER(fp.title) LIKE :q1 OR LOWER(fp.body) LIKE :q2 OR LOWER(u.full_name) LIKE :q3 OR LOWER(u.username) LIKE :q4)";
+            $params[":q1"] = $q;
+            $params[":q2"] = $q;
+            $params[":q3"] = $q;
+            $params[":q4"] = $q;
+        }
+        if ($category !== "all" && $category !== "") {
+            $where[] = "c.name = :category";
+            $params[":category"] = $category;
+        }
+        if ($approvalStatus !== "all" && in_array($approvalStatus, self::VALID_APPROVAL_STATUSES, true)) {
+            $where[] = "fp.approval_status = :approval_status";
+            $params[":approval_status"] = $approvalStatus;
+        }
+
+        $whereSql = $where ? " WHERE " . implode(" AND ", $where) : "";
+        $fromSql = " FROM forum_posts fp
+                     INNER JOIN users u ON u.user_id = fp.author_user_id
+                     INNER JOIN listing_categories c ON c.category_id = fp.category_id
+                     INNER JOIN transaction_types tt ON tt.transaction_type_id = fp.transaction_type_id
+                     LEFT JOIN users reviewer ON reviewer.user_id = fp.reviewed_by_user_id";
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*)" . $fromSql . $whereSql);
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        [$page, $totalPages, $offset] = $this->paginate($total, $page, $perPage);
+
+        $sql = "SELECT fp.post_id, fp.author_user_id, fp.title, fp.body, fp.budget, fp.status,
+                       fp.approval_status, fp.approval_note, fp.reviewed_at, fp.created_at,
+                       c.name AS category, tt.name AS transaction_type,
+                       u.full_name AS author_name, u.username AS author_username, u.email AS author_email,
+                       reviewer.username AS reviewer_username,
+                       (SELECT COUNT(*) FROM forum_comments fc WHERE fc.post_id = fp.post_id) AS comment_count"
+            . $fromSql . $whereSql . "
+                ORDER BY fp.created_at DESC, fp.post_id DESC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        foreach ($params as $key => $value) {
+            $stmt->bindValue($key, $value, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(":limit", $perPage, PDO::PARAM_INT);
+        $stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        $items = $stmt->fetchAll() ?: [];
+        foreach ($items as &$item) {
+            $item["approval_status"] = (string) ($item["approval_status"] ?? "approved");
+            $item["approval_note"] = $item["approval_note"] !== null ? (string) $item["approval_note"] : "";
+            $item["budget"] = $item["budget"] !== null ? (float) $item["budget"] : null;
+            $item["comment_count"] = (int) ($item["comment_count"] ?? 0);
+            $item["created_at_formatted"] = !empty($item["created_at"])
+                ? \formatUtcTimestamp((string) $item["created_at"], "M j, Y · g:i A")
+                : "";
+            $item["reviewed_at_formatted"] = !empty($item["reviewed_at"])
+                ? \formatUtcTimestamp((string) $item["reviewed_at"], "M j, Y · g:i A")
+                : "";
+        }
+        unset($item);
+
+        return [
+            "items" => $items,
+            "total" => $total,
+            "page" => $page,
+            "per_page" => $perPage,
+            "total_pages" => $totalPages,
+        ];
+    }
+
+    public function reviewForumPostApproval(
+        int $postId,
+        string $decision,
+        int $adminUserId,
+        string $note = ""
+    ): ?array {
+        if (!in_array($decision, ["approved", "rejected"], true)) {
+            throw new InvalidArgumentException("Invalid approval decision.");
+        }
+
+        $pdo = $this->db();
+        $lookup = $pdo->prepare(
+            "SELECT fp.post_id, fp.title, fp.author_user_id, fp.approval_status,
+                    u.full_name AS author_name, u.username AS author_username, u.email AS author_email
+             FROM forum_posts fp
+             INNER JOIN users u ON u.user_id = fp.author_user_id
+             WHERE fp.post_id = :post_id
+             LIMIT 1"
+        );
+        $lookup->bindValue(":post_id", $postId, PDO::PARAM_INT);
+        $lookup->execute();
+        $post = $lookup->fetch();
+        if (!$post) {
+            return null;
+        }
+
+        $cleanNote = trim($note);
+        if (mb_strlen($cleanNote, "UTF-8") > 500) {
+            $cleanNote = mb_substr($cleanNote, 0, 500, "UTF-8");
+        }
+
+        $stmt = $pdo->prepare(
+            "UPDATE forum_posts
+             SET approval_status = :approval_status,
+                 approval_note = :approval_note,
+                 reviewed_by_user_id = :reviewed_by_user_id,
+                 reviewed_at = CURRENT_TIMESTAMP
+             WHERE post_id = :post_id"
+        );
+        $stmt->bindValue(":approval_status", $decision, PDO::PARAM_STR);
+        $stmt->bindValue(":approval_note", $cleanNote !== "" ? $cleanNote : null, $cleanNote !== "" ? PDO::PARAM_STR : PDO::PARAM_NULL);
+        $stmt->bindValue(":reviewed_by_user_id", $adminUserId, PDO::PARAM_INT);
+        $stmt->bindValue(":post_id", $postId, PDO::PARAM_INT);
+        $stmt->execute();
+
+        $post["approval_status"] = $decision;
+        $post["approval_note"] = $cleanNote;
+        return $post;
+    }
+
+    public function deleteForumPost(int $postId): bool
+    {
+        $stmt = $this->db()->prepare("DELETE FROM forum_posts WHERE post_id = :post_id");
+        $stmt->bindValue(":post_id", $postId, PDO::PARAM_INT);
         return $stmt->execute() && $stmt->rowCount() > 0;
     }
 
@@ -595,8 +904,13 @@ class AdminModel extends Model
         $params = [];
 
         if ($search !== "") {
-            $where[] = "(LOWER(listing_name_snapshot) LIKE :q OR LOWER(buyer_name_snapshot) LIKE :q OR LOWER(buyer_username_snapshot) LIKE :q OR LOWER(seller_name_snapshot) LIKE :q OR LOWER(seller_username_snapshot) LIKE :q)";
-            $params[":q"] = "%" . strtolower($search) . "%";
+            $q = "%" . strtolower($search) . "%";
+            $where[] = "(LOWER(listing_name_snapshot) LIKE :q1 OR LOWER(buyer_name_snapshot) LIKE :q2 OR LOWER(buyer_username_snapshot) LIKE :q3 OR LOWER(seller_name_snapshot) LIKE :q4 OR LOWER(seller_username_snapshot) LIKE :q5)";
+            $params[":q1"] = $q;
+            $params[":q2"] = $q;
+            $params[":q3"] = $q;
+            $params[":q4"] = $q;
+            $params[":q5"] = $q;
         }
         if ($status !== "all" && $status !== "") {
             $where[] = "status = :status";
@@ -667,8 +981,12 @@ class AdminModel extends Model
         $params = [];
 
         if ($search !== "") {
-            $whereSql = " WHERE (LOWER(name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(subject) LIKE :q OR LOWER(message) LIKE :q)";
-            $params[":q"] = "%" . strtolower($search) . "%";
+            $q = "%" . strtolower($search) . "%";
+            $whereSql = " WHERE (LOWER(name) LIKE :q1 OR LOWER(email) LIKE :q2 OR LOWER(subject) LIKE :q3 OR LOWER(message) LIKE :q4)";
+            $params[":q1"] = $q;
+            $params[":q2"] = $q;
+            $params[":q3"] = $q;
+            $params[":q4"] = $q;
         }
 
         $countStmt = $pdo->prepare("SELECT COUNT(*) FROM inquiries" . $whereSql);
@@ -690,8 +1008,16 @@ class AdminModel extends Model
         $stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
         $stmt->execute();
 
+        $items = $stmt->fetchAll() ?: [];
+        foreach ($items as &$item) {
+            if (!empty($item["submitted_at"])) {
+                $item["submitted_at"] = \formatUtcTimestamp((string) $item["submitted_at"], "M j, Y · g:i A");
+            }
+        }
+        unset($item);
+
         return [
-            "items" => $stmt->fetchAll() ?: [],
+            "items" => $items,
             "total" => $total,
             "page" => $page,
             "per_page" => $perPage,

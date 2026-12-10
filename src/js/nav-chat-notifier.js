@@ -3,8 +3,10 @@ import {
     BaseChannel,
     ChannelHandler,
     ChannelType,
+    DirectChannel,
     MessageHandler,
-    NCEngine
+    NCEngine,
+    SendTextMessageParams
 } from "@nexconn/chat";
 
 const navbar = document.getElementById("pupMainNavbar");
@@ -262,6 +264,52 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
     }
 
     let isConnected = false;
+    let connectPromise = null;
+
+    function ensureConnected() {
+        if (isConnected) {
+            return Promise.resolve(true);
+        }
+        if (!connectPromise) {
+            connectPromise = startNavNotifier()
+                .then(() => isConnected)
+                .catch(() => {
+                    connectPromise = null;
+                    return false;
+                });
+        }
+        return connectPromise;
+    }
+
+    window.IskoFindsChat = {
+        async sendDirectMessage(targetNexconnUserId, text) {
+            const targetId = String(targetNexconnUserId || "").trim();
+            const body = String(text || "").trim();
+            if (!targetId || !body) {
+                return { ok: false, error: "Missing chat recipient or message." };
+            }
+            try {
+                const connected = await ensureConnected();
+                if (!connected || !isConnected) {
+                    return { ok: false, error: "Unable to connect to Nexconn chat." };
+                }
+                const channel = new DirectChannel(targetId);
+                const result = await channel.sendMessage(new SendTextMessageParams({ text: body }));
+                if (result && result.isOk) {
+                    return { ok: true };
+                }
+                return {
+                    ok: false,
+                    error: `Nexconn returned code ${result?.code ?? "unknown"}.`
+                };
+            } catch (error) {
+                return {
+                    ok: false,
+                    error: error instanceof Error ? error.message : "Unable to deliver chat warning."
+                };
+            }
+        }
+    };
 
     async function startNavNotifier() {
         let fromCache = true;
@@ -318,7 +366,11 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
                         });
                         saveLastToastedCount(nextCount);
                         const latest = incoming[incoming.length - 1];
-                        showIncomingChatToast(extractPreview(latest));
+                        const preview = extractPreview(latest);
+                        const toastTitle = preview.startsWith("[IskoFinds Moderation")
+                            ? "Official Moderation Notice"
+                            : "New unread chat message";
+                        showIncomingChatToast(preview, toastTitle);
                     }
 
                     void refreshUnreadCount({ animate: true, allowToast: false });
@@ -363,7 +415,7 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
     window.addEventListener("focus", handleReturnToTab);
 
     const scheduleStart = () => {
-        startNavNotifier().catch(() => {
+        ensureConnected().catch(() => {
             // Keep page functional even if Nexconn is temporarily unreachable.
         });
     };

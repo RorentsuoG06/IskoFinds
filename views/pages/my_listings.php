@@ -16,6 +16,21 @@
 
 <main class="py-5">
     <div class="container">
+        <div class="my-listings-filter-bar mb-4" id="myListingsFilterBar" role="tablist" aria-label="Filter your listings by approval status">
+            <button type="button" class="my-listings-filter-pill active" data-my-status-filter="all" role="tab" aria-selected="true">
+                All <span class="my-listings-filter-count" data-status-count="all">0</span>
+            </button>
+            <button type="button" class="my-listings-filter-pill" data-my-status-filter="pending" role="tab" aria-selected="false">
+                <i class="bi bi-hourglass-split"></i> Pending Approval <span class="my-listings-filter-count" data-status-count="pending">0</span>
+            </button>
+            <button type="button" class="my-listings-filter-pill" data-my-status-filter="approved" role="tab" aria-selected="false">
+                <i class="bi bi-check-circle"></i> Approved <span class="my-listings-filter-count" data-status-count="approved">0</span>
+            </button>
+            <button type="button" class="my-listings-filter-pill" data-my-status-filter="rejected" role="tab" aria-selected="false">
+                <i class="bi bi-x-circle"></i> Rejected <span class="my-listings-filter-count" data-status-count="rejected">0</span>
+            </button>
+        </div>
+
         <p id="myListingsStatus"
            class="alert d-none"
            role="status"
@@ -23,10 +38,11 @@
 
         <div id="myListingsEmpty" class="text-center py-5 d-none">
             <i class="bi bi-bag fs-1 text-muted" aria-hidden="true"></i>
-            <h2 class="h4 mt-3">You have no listings yet</h2>
-            <p class="text-muted">Post an item to see it here.</p>
+            <h2 class="h4 mt-3" id="myListingsEmptyTitle">You have no listings yet</h2>
+            <p class="text-muted" id="myListingsEmptySubtitle">Post an item to see it here.</p>
             <button type="button"
                     class="btn btn-pup"
+                    id="myListingsEmptyCta"
                     data-bs-toggle="modal"
                     data-bs-target="#postItemModal">
                 <i class="bi bi-plus-circle"></i>
@@ -73,7 +89,7 @@
                             Edit Listing
                         </h5>
                         <p class="post-item-modal__subtitle mb-0">
-                            Update your item details, pricing, or product photos.
+                            Update your item details, pricing, or listing photos.
                         </p>
                     </div>
                 </div>
@@ -90,40 +106,57 @@
                       novalidate>
                     <input type="hidden" name="listing_id">
 
+                    <div id="editListingRejectionNotice" class="alert alert-warning d-none mb-3" role="note"></div>
+
                     <div class="row g-4">
                         <div class="col-md-5">
-                            <div class="d-flex justify-content-between align-items-center mb-1">
-                                <label class="form-label fw-semibold mb-0" for="editListingImage">
-                                    Product Photos
-                                </label>
-                                <span class="small text-muted" id="editListingPhotoCount">0 / 5</span>
-                            </div>
+                            <div class="photo-uploader" id="editPhotoUploader">
+                                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                    <div>
+                                        <label class="form-label fw-semibold mb-0" for="editListingImage">
+                                            Listing Photos
+                                        </label>
+                                        <div class="photo-uploader__hint">First photo is the cover &middot; Drag to reorder</div>
+                                    </div>
+                                    <span class="photo-uploader__counter" id="editListingPhotoCount">0 / 5</span>
+                                </div>
 
-                            <label class="post-item-dropzone" id="editListingDropzone" for="editListingImage">
                                 <input type="file"
-                                       class="post-item-dropzone__input"
+                                       class="d-none"
                                        id="editListingImage"
                                        name="images[]"
                                        accept="image/jpeg,image/png,image/webp"
                                        multiple>
 
-                                <div class="post-item-dropzone__placeholder" id="editImageDropPlaceholder">
-                                    <span class="post-item-dropzone__badge" aria-hidden="true">
-                                        <i class="bi bi-cloud-arrow-up"></i>
+                                <div class="photo-uploader__empty"
+                                     id="editPhotoEmpty"
+                                     role="button"
+                                     tabindex="0"
+                                     aria-label="Add listing photos">
+                                    <span class="photo-uploader__empty-icon" aria-hidden="true">
+                                        <i class="bi bi-images"></i>
                                     </span>
-                                    <span class="fw-semibold">Click or drop new photos</span>
-                                    <span class="small text-muted">Leave blank to keep current photos · Up to 5 · Max 2MB each</span>
+                                    <span class="fw-semibold">Add listing photos</span>
+                                    <span class="small text-muted">Click to browse or drag &amp; drop here</span>
+                                    <span class="photo-uploader__btn-pill mt-1">
+                                        <i class="bi bi-plus-lg"></i> Choose Photos
+                                    </span>
+                                    <span class="photo-uploader__spec">JPG, PNG, or WEBP &middot; Up to 5 &middot; Max 2MB each</span>
                                 </div>
 
-                                <div class="post-item-dropzone__preview d-none" id="editImagePreviewContainer">
-                                    <img id="editImagePreview" src="" class="img-fluid" alt="Listing photo preview">
-                                    <span class="post-item-dropzone__change">
-                                        <i class="bi bi-arrow-repeat"></i> Replace photos
-                                    </span>
-                                </div>
-                            </label>
+                                <div class="photo-uploader__grid d-none" id="editPhotoGrid" aria-live="polite"></div>
 
-                            <div id="editImageThumbnailsPreview" class="post-item-thumbs d-none mt-2"></div>
+                                <div class="photo-uploader__toolbar d-none" id="editPhotoToolbar">
+                                    <button type="button" class="btn btn-sm btn-outline-pup" id="editPhotoAddBtn">
+                                        <i class="bi bi-plus-lg"></i> Add more photos
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-link text-secondary text-decoration-none px-1 d-none" id="editPhotoResetBtn">
+                                        Reset photos
+                                    </button>
+                                </div>
+
+                                <div class="photo-uploader__feedback d-none" id="editPhotoFeedback" role="alert"></div>
+                            </div>
                         </div>
 
                         <div class="col-md-7">
@@ -230,7 +263,7 @@
                             <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
                                 Cancel
                             </button>
-                            <button type="submit" class="btn btn-pup px-4">
+                            <button type="submit" class="btn btn-pup px-4" id="editListingSubmitBtn">
                                 <i class="bi bi-check-lg me-1"></i> Save Changes
                             </button>
                         </div>

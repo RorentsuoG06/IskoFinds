@@ -29,7 +29,7 @@ if (
     exit;
 }
 
-$query = "SELECT user_id, full_name, username, password
+$query = "SELECT user_id, full_name, username, password, is_suspended
           FROM users
           WHERE email = ?
           LIMIT 1";
@@ -55,13 +55,15 @@ $userId = 0;
 $fullName = "";
 $dbUsername = "";
 $passwordHash = "";
+$isSuspended = false;
 
 appdb_stmt_bind_result(
     $stmt,
     $userId,
     $fullName,
     $dbUsername,
-    $passwordHash
+    $passwordHash,
+    $isSuspended
 );
 
 
@@ -71,6 +73,12 @@ if (
 ) {
 
     appdb_stmt_close($stmt);
+
+    if ($isSuspended === true || $isSuspended === 1 || $isSuspended === "1" || $isSuspended === "t" || $isSuspended === "true") {
+        appdb_close($conn);
+        header("Location: ../login.php?status=suspended");
+        exit;
+    }
 
     $rememberMe = ($_POST["remember_me"] ?? "") === "1";
     if ($rememberMe) {

@@ -36,34 +36,53 @@
                         <div class="row g-4">
 
                             <div class="col-md-5">
-                                <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <label class="form-label fw-semibold mb-0" for="itemImage">
-                                        Product Photos
-                                    </label>
-                                    <span class="small text-muted" id="itemPhotoCount">0 / 5</span>
+                                <div class="photo-uploader" id="postPhotoUploader">
+                                    <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                        <div>
+                                            <label class="form-label fw-semibold mb-0" for="itemImage">
+                                                Listing Photos
+                                            </label>
+                                            <div class="photo-uploader__hint">First photo is the cover &middot; Drag to reorder</div>
+                                        </div>
+                                        <span class="photo-uploader__counter" id="itemPhotoCount">0 / 5</span>
+                                    </div>
+
+                                    <input type="file"
+                                           class="d-none"
+                                           id="itemImage"
+                                           name="images[]"
+                                           accept="image/jpeg,image/png,image/webp"
+                                           multiple>
+
+                                    <div class="photo-uploader__empty"
+                                         id="postPhotoEmpty"
+                                         role="button"
+                                         tabindex="0"
+                                         aria-label="Add listing photos">
+                                        <span class="photo-uploader__empty-icon" aria-hidden="true">
+                                            <i class="bi bi-images"></i>
+                                        </span>
+                                        <span class="fw-semibold">Add listing photos</span>
+                                        <span class="small text-muted">Click to browse or drag &amp; drop here</span>
+                                        <span class="photo-uploader__btn-pill mt-1">
+                                            <i class="bi bi-plus-lg"></i> Choose Photos
+                                        </span>
+                                        <span class="photo-uploader__spec">JPG, PNG, or WEBP &middot; Up to 5 &middot; Max 2MB each</span>
+                                    </div>
+
+                                    <div class="photo-uploader__grid d-none" id="postPhotoGrid" aria-live="polite"></div>
+
+                                    <div class="photo-uploader__toolbar d-none" id="postPhotoToolbar">
+                                        <button type="button" class="btn btn-sm btn-outline-pup" id="postPhotoAddBtn">
+                                            <i class="bi bi-plus-lg"></i> Add more photos
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-link text-danger text-decoration-none px-1" id="postPhotoClearBtn">
+                                            Clear all
+                                        </button>
+                                    </div>
+
+                                    <div class="photo-uploader__feedback d-none" id="postPhotoFeedback" role="alert"></div>
                                 </div>
-
-                                <label class="post-item-dropzone" id="postItemDropzone" for="itemImage">
-                                    <input type="file" class="post-item-dropzone__input" id="itemImage" name="images[]"
-                                        accept="image/jpeg,image/png,image/webp" multiple required>
-
-                                    <div class="post-item-dropzone__placeholder" id="imageDropPlaceholder">
-                                        <span class="post-item-dropzone__badge" aria-hidden="true">
-                                            <i class="bi bi-cloud-arrow-up"></i>
-                                        </span>
-                                        <span class="fw-semibold">Click or drop photos here</span>
-                                        <span class="small text-muted">JPG, PNG, or WEBP · Up to 5 photos · Max 2MB each</span>
-                                    </div>
-
-                                    <div class="post-item-dropzone__preview d-none" id="imagePreviewContainer">
-                                        <img id="imagePreview" src="" class="img-fluid" alt="Image preview">
-                                        <span class="post-item-dropzone__change">
-                                            <i class="bi bi-arrow-repeat"></i> Change photos
-                                        </span>
-                                    </div>
-                                </label>
-
-                                <div id="imageThumbnailsPreview" class="post-item-thumbs d-none mt-2"></div>
                             </div>
 
                             <div class="col-md-7">
@@ -145,6 +164,11 @@
 
                         </div>
 
+                        <div class="post-item-approval-note mt-3">
+                            <i class="bi bi-shield-check" aria-hidden="true"></i>
+                            <span>New listings require admin approval before appearing in the public marketplace. You can track status anytime in <strong>My Listings</strong>.</span>
+                        </div>
+
                         <div id="itemSubmitStatus" class="alert d-none mt-3 mb-0" role="status" aria-live="polite"></div>
 
                         <div class="post-item-modal__footer mt-4 pt-3">
@@ -159,8 +183,8 @@
                                     Cancel
                                 </button>
                                 <button type="submit" class="btn btn-pup px-4">
-                                    <i class="bi bi-upload"></i>
-                                    Publish Listing
+                                    <i class="bi bi-send-check"></i>
+                                    Submit for Approval
                                 </button>
                             </div>
                         </div>

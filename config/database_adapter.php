@@ -113,6 +113,7 @@ final class AppDatabaseConnection
             "marketplace_transactions" => "transaction_id",
             "forum_posts" => "post_id",
             "forum_comments" => "comment_id",
+            "user_notifications" => "notification_id",
             "auth_otps" => "otp_id",
             "email_otps" => "otp_id",
             "password_resets" => "reset_id",

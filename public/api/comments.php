@@ -2,7 +2,9 @@
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/ChatSafetyService.php";
 require_once __DIR__ . "/../../src/Services/StorageService.php";
+require_once __DIR__ . "/../../src/Services/NotificationService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -76,30 +78,37 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 
     $listingStmt = appdb_prepare(
         $conn,
-        "SELECT seller_user_id FROM marketplace_listings WHERE listing_id = ? LIMIT 1"
+        "SELECT seller_user_id, approval_status FROM marketplace_listings WHERE listing_id = ? LIMIT 1"
     );
     if (!$listingStmt) {
         appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to load comments."]);
     }
+    $sellerUserId = 0;
+    $approvalStatus = "approved";
     appdb_stmt_bind_param($listingStmt, "i", $listingId);
     appdb_stmt_execute($listingStmt);
-    appdb_stmt_bind_result($listingStmt, $sellerUserId);
+    appdb_stmt_bind_result($listingStmt, $sellerUserId, $approvalStatus);
     $found = appdb_stmt_fetch($listingStmt);
     appdb_stmt_close($listingStmt);
 
-    if (!$found) {
+    if (
+        !$found ||
+        ((string) $approvalStatus !== "approved" && (int) $sellerUserId !== $viewerId && !isAdmin()) ||
+        ($viewerId > 0 && (int) $sellerUserId !== $viewerId && isChatBlockedBetween($conn, $viewerId, (int) $sellerUserId))
+    ) {
         appdb_close($conn);
         commentsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
     }
 
+    $commentBlockSql = $viewerId > 0 ? " AND " . sqlNotBlockedBetween("c.user_id") : "";
     $stmt = appdb_prepare(
         $conn,
         "SELECT c.comment_id, c.listing_id, c.parent_comment_id, c.user_id, c.comment_text, c.image_path, c.created_at,
                 u.full_name, u.username, u.avatar_path
          FROM marketplace_comments c
          INNER JOIN users u ON u.user_id = c.user_id
-         WHERE c.listing_id = ?
+         WHERE c.listing_id = ?{$commentBlockSql}
          ORDER BY c.created_at ASC, c.comment_id ASC
          LIMIT 100"
     );
@@ -107,7 +116,11 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to load comments."]);
     }
-    appdb_stmt_bind_param($stmt, "i", $listingId);
+    if ($viewerId > 0) {
+        appdb_stmt_bind_param($stmt, "iii", $listingId, $viewerId, $viewerId);
+    } else {
+        appdb_stmt_bind_param($stmt, "i", $listingId);
+    }
     appdb_stmt_execute($stmt);
     $result = appdb_stmt_get_result($stmt);
 
@@ -127,7 +140,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                 "isSeller" => $commentUserId === (int) $sellerUserId,
                 "commentText" => (string) $row["comment_text"],
                 "imagePath" => $row["image_path"] ? (string) $row["image_path"] : null,
-                "createdAt" => date("M j, Y g:i A", strtotime((string) $row["created_at"])),
+                "createdAt" => formatUtcTimestamp((string) $row["created_at"], "M j, Y g:i A"),
                 "canDelete" => $viewerId > 0 && ($commentUserId === $viewerId || (int) $sellerUserId === $viewerId),
                 "canReply" => $viewerId > 0 && $row["parent_comment_id"] === null,
             ];
@@ -250,11 +263,14 @@ if (
 
 $listingStmt = appdb_prepare(
     $conn,
-    "SELECT seller_user_id FROM marketplace_listings WHERE listing_id = ? LIMIT 1"
+    "SELECT seller_user_id, approval_status, name FROM marketplace_listings WHERE listing_id = ? LIMIT 1"
 );
+$sellerUserId = 0;
+$approvalStatus = "approved";
+$listingName = "";
 appdb_stmt_bind_param($listingStmt, "i", $listingId);
 appdb_stmt_execute($listingStmt);
-appdb_stmt_bind_result($listingStmt, $sellerUserId);
+appdb_stmt_bind_result($listingStmt, $sellerUserId, $approvalStatus, $listingName);
 $found = appdb_stmt_fetch($listingStmt);
 appdb_stmt_close($listingStmt);
 
@@ -262,12 +278,21 @@ if (!$found) {
     appdb_close($conn);
     commentsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
 }
+if ((string) $approvalStatus !== "approved") {
+    appdb_close($conn);
+    commentsJsonResponse(422, ["success" => false, "message" => "Comments are available once this listing is approved."]);
+}
+if ($viewerId !== (int) $sellerUserId && isChatBlockedBetween($conn, $viewerId, (int) $sellerUserId)) {
+    appdb_close($conn);
+    commentsJsonResponse(403, ["success" => false, "message" => "You cannot comment on this listing because one of you has blocked the other."]);
+}
 
 $parentCommentIdParam = null;
+$parentCommentAuthorId = 0;
 if ($action === "reply") {
     $parentStmt = appdb_prepare(
         $conn,
-        "SELECT parent_comment_id
+        "SELECT parent_comment_id, user_id
          FROM marketplace_comments
          WHERE comment_id = ? AND listing_id = ?
          LIMIT 1"
@@ -276,9 +301,10 @@ if ($action === "reply") {
         appdb_close($conn);
         commentsJsonResponse(500, ["success" => false, "message" => "Unable to verify the comment."]);
     }
+    $existingParentId = null;
     appdb_stmt_bind_param($parentStmt, "ii", $parentCommentId, $listingId);
     appdb_stmt_execute($parentStmt);
-    appdb_stmt_bind_result($parentStmt, $existingParentId);
+    appdb_stmt_bind_result($parentStmt, $existingParentId, $parentCommentAuthorId);
     $parentFound = appdb_stmt_fetch($parentStmt);
     appdb_stmt_close($parentStmt);
 
@@ -289,6 +315,14 @@ if ($action === "reply") {
     if ($existingParentId !== null) {
         appdb_close($conn);
         commentsJsonResponse(422, ["success" => false, "message" => "Replies can only be posted to a listing comment."]);
+    }
+    if (
+        (int) $parentCommentAuthorId > 0 &&
+        (int) $parentCommentAuthorId !== $viewerId &&
+        isChatBlockedBetween($conn, $viewerId, (int) $parentCommentAuthorId)
+    ) {
+        appdb_close($conn);
+        commentsJsonResponse(403, ["success" => false, "message" => "You cannot reply to this comment because one of you has blocked the other."]);
     }
     $parentCommentIdParam = (int) $parentCommentId;
 }
@@ -336,6 +370,49 @@ appdb_stmt_execute($userStmt);
 appdb_stmt_bind_result($userStmt, $fullName, $username, $avatarPath);
 appdb_stmt_fetch($userStmt);
 appdb_stmt_close($userStmt);
+
+$commenterName = (string) ($fullName ?? "An Iskolar");
+$commenterLabel = !empty($username) ? "{$commenterName} (@{$username})" : $commenterName;
+$snippet = mb_strlen($commentText, "UTF-8") > 110
+    ? mb_substr($commentText, 0, 107, "UTF-8") . "..."
+    : $commentText;
+$safeListingTitle = trim((string) $listingName) !== "" ? (string) $listingName : "your listing";
+$listingLink = "listings.php?search=" . rawurlencode($safeListingTitle);
+
+$sellerBlockedParentAuthor = $action === "reply"
+    && (int) $parentCommentAuthorId > 0
+    && (int) $parentCommentAuthorId !== (int) $sellerUserId
+    && isChatBlockedBetween($conn, (int) $sellerUserId, (int) $parentCommentAuthorId);
+
+if ((int) $sellerUserId > 0 && (int) $sellerUserId !== $viewerId && !$sellerBlockedParentAuthor) {
+    $verb = $action === "reply" ? "replied on" : "commented on";
+    $notifTitle = $action === "reply" ? "New Reply on Your Listing" : "New Comment on Your Listing";
+    createUserNotification(
+        $conn,
+        (int) $sellerUserId,
+        "listing_comment",
+        $notifTitle,
+        "{$commenterLabel} {$verb} \"{$safeListingTitle}\": \"{$snippet}\"",
+        $listingLink
+    );
+}
+
+if (
+    $action === "reply" &&
+    (int) $parentCommentAuthorId > 0 &&
+    (int) $parentCommentAuthorId !== $viewerId &&
+    (int) $parentCommentAuthorId !== (int) $sellerUserId
+) {
+    createUserNotification(
+        $conn,
+        (int) $parentCommentAuthorId,
+        "listing_comment_reply",
+        "New Reply to Your Comment",
+        "{$commenterLabel} replied to your comment on \"{$safeListingTitle}\": \"{$snippet}\"",
+        $listingLink
+    );
+}
+
 appdb_close($conn);
 
 $newComment = [
@@ -348,7 +425,7 @@ $newComment = [
     "isSeller" => $viewerId === (int) $sellerUserId,
     "commentText" => $commentText,
     "imagePath" => $imagePathParam,
-    "createdAt" => date("M j, Y g:i A"),
+    "createdAt" => formatNowInAppTimezone("M j, Y g:i A"),
     "canDelete" => true,
     "canReply" => $parentCommentIdParam === null,
     "replies" => [],

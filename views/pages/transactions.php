@@ -17,7 +17,7 @@
             <i class="bi bi-receipt fs-1 text-muted" aria-hidden="true"></i>
             <h2 class="h4 mt-3">No transactions yet</h2>
             <p class="text-muted">Request a transaction from a listing to start your history.</p>
-            <a class="btn btn-pup" href="products.php">Browse listings</a>
+            <a class="btn btn-pup" href="listings.php">Browse listings</a>
         </div>
         <div id="transactionsList" class="row g-4"></div>
         <nav id="transactionsPagination" class="d-none mt-4" aria-label="Transaction history pages">
