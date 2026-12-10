@@ -49,6 +49,8 @@ if (appElement && statusElement) {
     let blockedUsersList = [];
     const blockedNexconnIds = new Set();
     const blockedByNexconnIds = new Set();
+    let lastSafetySyncAt = 0;
+    let safetySyncPromise = null;
     let profanityRules = { high: [], medium: [], low: [] };
     let safetyBannerTimer = null;
     const channelListNotReadyCode = 39005;
@@ -255,26 +257,62 @@ if (appElement && statusElement) {
         return "";
     }
 
+    function isPeerBlocked(peerId) {
+        const cleanId = String(peerId || "").trim();
+        return cleanId !== "" && (blockedNexconnIds.has(cleanId) || blockedByNexconnIds.has(cleanId));
+    }
+
+    function isActivePeerBlocked() {
+        return isPeerBlocked(activePeerNexconnId);
+    }
+
     function syncComposerLock(rootNode, locked) {
         if (!rootNode) {
             return;
         }
+        const applyLockToRoot = (sr) => {
+            sr.querySelectorAll("nc-input-provider, .nc-input-provider").forEach((composerEl) => {
+                composerEl.style.pointerEvents = locked ? "none" : "";
+                composerEl.style.opacity = locked ? "0.45" : "";
+                composerEl.setAttribute("aria-disabled", locked ? "true" : "false");
+                if ("inert" in composerEl) {
+                    composerEl.inert = locked;
+                }
+            });
+            sr.querySelectorAll("textarea, [contenteditable='true'], [contenteditable='false'], input[type='file'], .nc-input-send-button").forEach((inputEl) => {
+                if (inputEl.matches("textarea")) {
+                    inputEl.disabled = locked;
+                    inputEl.placeholder = locked
+                        ? "Messaging is disabled because this user is blocked."
+                        : "";
+                } else if (inputEl.matches("input[type='file']")) {
+                    inputEl.disabled = locked;
+                    if (locked) {
+                        inputEl.value = "";
+                    }
+                } else if (inputEl.hasAttribute("contenteditable")) {
+                    inputEl.setAttribute("contenteditable", locked ? "false" : "true");
+                } else {
+                    inputEl.style.pointerEvents = locked ? "none" : "";
+                    inputEl.style.opacity = locked ? "0.45" : "";
+                }
+            });
+        };
         const walk = (el) => {
+            if (!(el instanceof Element)) {
+                return;
+            }
+            if (el.matches("nc-input-provider")) {
+                el.style.pointerEvents = locked ? "none" : "";
+                el.style.opacity = locked ? "0.45" : "";
+                el.setAttribute("aria-disabled", locked ? "true" : "false");
+                if ("inert" in el) {
+                    el.inert = locked;
+                }
+            }
             const sr = el.shadowRoot;
             if (sr) {
-                sr.querySelectorAll("textarea, [contenteditable='true'], .nc-input-send-button").forEach((inputEl) => {
-                    if (inputEl.matches("textarea")) {
-                        inputEl.disabled = locked;
-                        inputEl.placeholder = locked
-                            ? "Messaging is disabled because this user is blocked."
-                            : "";
-                    } else if (inputEl.matches("[contenteditable='true']")) {
-                        inputEl.setAttribute("contenteditable", locked ? "false" : "true");
-                    } else {
-                        inputEl.style.pointerEvents = locked ? "none" : "";
-                        inputEl.style.opacity = locked ? "0.45" : "";
-                    }
-                });
+                applyLockToRoot(sr);
                 sr.querySelectorAll("*").forEach(walk);
             }
         };
@@ -391,15 +429,49 @@ if (appElement && statusElement) {
         updateBlockUI();
     }
 
-    async function loadSafetyStatus() {
-        try {
-            const payload = await requestJson("api/chat_safety.php?action=status", {
-                headers: { "Accept": "application/json" }
-            });
-            applySafetyState(payload);
-        } catch (error) {
-            console.warn("Unable to load chat safety status.", error);
+    async function loadSafetyStatus(force = false) {
+        const now = Date.now();
+        if (!force && safetySyncPromise) {
+            return safetySyncPromise;
         }
+        if (!force && now - lastSafetySyncAt < 3000) {
+            return;
+        }
+        safetySyncPromise = (async () => {
+            try {
+                const payload = await requestJson("api/chat_safety.php?action=status", {
+                    headers: { "Accept": "application/json" }
+                });
+                lastSafetySyncAt = Date.now();
+                applySafetyState(payload);
+            } catch (error) {
+                console.warn("Unable to load chat safety status.", error);
+            } finally {
+                safetySyncPromise = null;
+            }
+        })();
+        return safetySyncPromise;
+    }
+
+    async function ensurePeerNotBlocked(peerId) {
+        const cleanId = String(peerId || activePeerNexconnId || "").trim();
+        if (!cleanId) {
+            return false;
+        }
+        if (isPeerBlocked(cleanId)) {
+            updateBlockUI();
+            showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
+            return true;
+        }
+        if (Date.now() - lastSafetySyncAt >= 4000) {
+            await loadSafetyStatus(true);
+            if (isPeerBlocked(cleanId)) {
+                updateBlockUI();
+                showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
+                return true;
+            }
+        }
+        return false;
     }
 
     async function toggleBlockUser({ blockedUserId = null, peerNexconnId = "", shouldBlock = true }) {
@@ -491,8 +563,7 @@ if (appElement && statusElement) {
         const originalSendMessage = messageModule.sendMessage.bind(messageModule);
         messageModule.sendMessage = async function (channelIdentifier, params) {
             const peerId = String(channelIdentifier?.channelId || activePeerNexconnId || "");
-            if (peerId && (blockedNexconnIds.has(peerId) || blockedByNexconnIds.has(peerId))) {
-                showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
+            if (await ensurePeerNotBlocked(peerId)) {
                 return { isOk: false, code: -1002, data: null };
             }
 
@@ -528,6 +599,40 @@ if (appElement && statusElement) {
 
             return originalSendMessage(channelIdentifier, params);
         };
+
+        if (typeof messageModule._sendMultiMediaMessage === "function") {
+            const originalSendMultiMedia = messageModule._sendMultiMediaMessage.bind(messageModule);
+            messageModule._sendMultiMediaMessage = async function (factory, channelIdentifier, files) {
+                const peerId = String(channelIdentifier?.channelId || activePeerNexconnId || "");
+                if (await ensurePeerNotBlocked(peerId)) {
+                    return;
+                }
+                return originalSendMultiMedia(factory, channelIdentifier, files);
+            };
+        }
+
+        if (typeof messageModule.resendMessage === "function") {
+            const originalResendMessage = messageModule.resendMessage.bind(messageModule);
+            messageModule.resendMessage = async function (messageModel) {
+                const peerId = String(messageModel?.channelIdentifier?.channelId || activePeerNexconnId || "");
+                if (await ensurePeerNotBlocked(peerId)) {
+                    return;
+                }
+                return originalResendMessage(messageModel);
+            };
+        }
+
+        if (typeof messageModule._push2SendQueue === "function") {
+            const originalPush2SendQueue = messageModule._push2SendQueue.bind(messageModule);
+            messageModule._push2SendQueue = async function (channelIdentifier, messageModel, params, generation) {
+                const peerId = String(channelIdentifier?.channelId || activePeerNexconnId || "");
+                if (await ensurePeerNotBlocked(peerId)) {
+                    return;
+                }
+                return originalPush2SendQueue(channelIdentifier, messageModel, params, generation);
+            };
+        }
+
         messageModule.__iskofindsSafetyGuarded = true;
         return true;
     }
@@ -552,6 +657,9 @@ if (appElement && statusElement) {
                     }
                     installChatTheme(node);
                     node.querySelectorAll("*").forEach(installChatTheme);
+                    if (isActivePeerBlocked()) {
+                        syncComposerLock(node, true);
+                    }
                 }
             }
         });
@@ -559,6 +667,9 @@ if (appElement && statusElement) {
         chatThemeObservers.push(observer);
 
         shadowRoot.querySelectorAll("*").forEach(installChatTheme);
+        if (isActivePeerBlocked()) {
+            syncComposerLock(element, true);
+        }
     }
 
     async function openChannelWhenReady(identifier) {
@@ -929,6 +1040,7 @@ if (appElement && statusElement) {
                 model?.channelId || model?.channelIdentifier?.channelId || ""
             );
             updateBlockUI();
+            void loadSafetyStatus(true);
             updateActivePeerBadge();
             if (activePeerNexconnId && !profileCache.has(activePeerNexconnId)) {
                 void getUserProfiles([activePeerNexconnId]).catch(() => {});

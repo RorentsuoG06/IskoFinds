@@ -133,4 +133,4 @@
     </div>
 </div>
 
-<script type="module" src="assets/js/nexconn-chat.bundle.js?v=17"></script>
+<script type="module" src="assets/js/nexconn-chat.bundle.js?v=18"></script>
