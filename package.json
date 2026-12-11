@@ -1,7 +1,8 @@
 {
   "private": true,
   "scripts": {
-    "build:chat": "esbuild src/js/nexconn-chat.js --bundle --format=esm --platform=browser --target=es2015 --minify --external:path --outfile=public/js/nexconn-chat.bundle.js"
+    "build:chat": "esbuild src/js/nexconn-chat.js --bundle --format=esm --platform=browser --target=es2015 --minify --external:path --outfile=public/assets/js/nexconn-chat.bundle.js",
+    "build:notifier": "esbuild src/js/nav-chat-notifier.js --bundle --format=esm --platform=browser --target=es2015 --minify --external:path --outfile=public/assets/js/nav-chat-notifier.bundle.js"
   },
   "dependencies": {
     "@nexconn/chat": "26.5.0",

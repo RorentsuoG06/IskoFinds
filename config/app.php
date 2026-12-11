@@ -8,6 +8,7 @@ define("VIEWS_PATH", ROOT_PATH . "/views");
 define("PUBLIC_PATH", ROOT_PATH . "/public");
 
 require_once CONFIG_PATH . "/env.php";
+require_once CONFIG_PATH . "/datetime.php";
 
 spl_autoload_register(function (string $class): void {
     $prefix = "App\\";

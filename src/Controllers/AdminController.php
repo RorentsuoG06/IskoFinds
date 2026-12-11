@@ -43,6 +43,8 @@ class AdminController extends Controller
             "conditions" => AdminModel::VALID_CONDITIONS,
             "transactionTypes" => AdminModel::VALID_TRANSACTION_TYPES,
             "transactionStatuses" => AdminModel::VALID_TRANSACTION_STATUSES,
+            "approvalStatuses" => AdminModel::VALID_APPROVAL_STATUSES,
+            "yearLevels" => AdminModel::VALID_YEAR_LEVELS,
         ], false);
     }
 

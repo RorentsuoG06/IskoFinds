@@ -8,16 +8,42 @@ use Throwable;
 
 class Product extends Model
 {
-    public function getLatest(int $limit = 8): array
+    public function getLatest(int $limit = 8, ?int $viewerId = null): array
     {
+        $activeViewerId = $viewerId ?? (isset($_SESSION["user_id"]) ? (int) $_SESSION["user_id"] : 0);
         try {
+            $blockClause = $activeViewerId > 0
+                ? " AND NOT EXISTS (
+                        SELECT 1
+                        FROM chat_user_blocks cb
+                        WHERE (cb.blocker_user_id = :viewer_a AND cb.blocked_user_id = l.seller_user_id)
+                           OR (cb.blocker_user_id = l.seller_user_id AND cb.blocked_user_id = :viewer_b)
+                    )"
+                : "";
             $stmt = $this->db()->prepare(
-                "SELECT l.listing_id, l.name, l.price, l.category, l.item_condition, l.description, l.image_path, u.full_name AS seller_name
+                "SELECT l.listing_id, l.name, l.price,
+                        c.name AS category, cond.name AS item_condition, l.description,
+                        COALESCE(
+                            (SELECT i.image_path
+                             FROM marketplace_listing_images i
+                             WHERE i.listing_id = l.listing_id
+                             ORDER BY i.sort_order ASC, i.image_id ASC
+                             LIMIT 1),
+                            'images/no-image.jpg'
+                        ) AS image_path,
+                        u.full_name AS seller_name
                  FROM marketplace_listings l
                  INNER JOIN users u ON u.user_id = l.seller_user_id
+                 INNER JOIN listing_categories c ON c.category_id = l.category_id
+                 INNER JOIN listing_conditions cond ON cond.condition_id = l.condition_id
+                 WHERE l.approval_status = 'approved'{$blockClause}
                  ORDER BY l.created_at DESC, l.listing_id DESC
                  LIMIT :limit"
             );
+            if ($activeViewerId > 0) {
+                $stmt->bindValue(":viewer_a", $activeViewerId, \PDO::PARAM_INT);
+                $stmt->bindValue(":viewer_b", $activeViewerId, \PDO::PARAM_INT);
+            }
             $stmt->bindValue(":limit", max(1, $limit), \PDO::PARAM_INT);
             $stmt->execute();
             $rows = $stmt->fetchAll();

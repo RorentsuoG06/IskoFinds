@@ -47,7 +47,7 @@ if (
 $userIds = array_values(array_unique($userIds));
 $stmt = appdb_prepare(
     $conn,
-    "SELECT full_name, username, avatar_path FROM users WHERE nexconn_user_id = ? LIMIT 1"
+    "SELECT user_id, full_name, username, avatar_path FROM users WHERE nexconn_user_id = ? LIMIT 1"
 );
 if (!$stmt) {
     error_log("Unable to prepare Nexconn profile lookup.");
@@ -56,13 +56,15 @@ if (!$stmt) {
 }
 
 $requestedUserId = "";
+$appUserId = 0;
 $fullName = "";
 $username = "";
 $avatarPath = null;
 appdb_stmt_bind_param($stmt, "s", $requestedUserId);
-appdb_stmt_bind_result($stmt, $fullName, $username, $avatarPath);
+appdb_stmt_bind_result($stmt, $appUserId, $fullName, $username, $avatarPath);
 $profiles = [];
 foreach ($userIds as $requestedUserId) {
+    $appUserId = 0;
     $fullName = "";
     $username = "";
     $avatarPath = null;
@@ -84,6 +86,7 @@ foreach ($userIds as $requestedUserId) {
             : nexconnDisplayName((string) $username);
         $profile = [
             "userId" => $requestedUserId,
+            "appUserId" => (int) $appUserId,
             "name" => $displayName
         ];
         if (is_string($avatarPath) && trim($avatarPath) !== "") {

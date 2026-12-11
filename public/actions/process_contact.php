@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . "/../../config/database.php";
+require_once __DIR__ . "/../../src/Services/ResendService.php";
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     header("Location: ../contact.php");
@@ -37,6 +38,10 @@ if (appdb_stmt_execute($stmt)) {
     appdb_stmt_close($stmt);
     if (isset($conn) && $conn instanceof AppDatabaseConnection) {
         appdb_close($conn);
+    }
+    $notify = sendContactInquiryEmailWithResend($name, $email, $subject, $message);
+    if (!$notify["success"]) {
+        error_log("Contact inquiry email notification failed: " . $notify["error"]);
     }
     header("Location: ../contact.php?status=success");
     exit;

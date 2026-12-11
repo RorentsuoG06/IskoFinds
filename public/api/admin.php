@@ -1,32 +1,53 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . "/../../config/app.php";
+// Never leak HTML-formatted PHP warnings/fatals into JSON API responses.
+ini_set("display_errors", "0");
+ini_set("html_errors", "0");
+if (ob_get_level() === 0) {
+    ob_start();
+}
 
+require_once __DIR__ . "/../../config/app.php";
+require_once __DIR__ . "/../../src/Services/ResendService.php";
+require_once __DIR__ . "/../../src/Services/NotificationService.php";
+
+use App\Core\Database;
 use App\Core\Session;
 use App\Models\AdminModel;
 
 header("Content-Type: application/json; charset=UTF-8");
 
-Session::start();
-
 function adminApiResponse(int $statusCode, array $payload): void
 {
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    if (!headers_sent()) {
+        header("Content-Type: application/json; charset=UTF-8");
+    }
     http_response_code($statusCode);
     echo json_encode($payload, JSON_UNESCAPED_SLASHES);
     exit;
 }
 
-if (!Session::isAuthenticated()) {
-    adminApiResponse(401, ["success" => false, "message" => "Authentication required."]);
-}
+try {
+    Session::start();
 
-if (!Session::isAdmin()) {
-    adminApiResponse(403, ["success" => false, "message" => "Administrator access required."]);
-}
+    if (!Session::isAuthenticated()) {
+        adminApiResponse(401, ["success" => false, "message" => "Authentication required."]);
+    }
 
-$method = strtoupper($_SERVER["REQUEST_METHOD"] ?? "GET");
-$model = new AdminModel();
+    if (!Session::isAdmin()) {
+        adminApiResponse(403, ["success" => false, "message" => "Administrator access required."]);
+    }
+
+    $method = strtoupper($_SERVER["REQUEST_METHOD"] ?? "GET");
+    $model = new AdminModel();
+} catch (Throwable $e) {
+    error_log("Admin API bootstrap error: " . $e->getMessage());
+    adminApiResponse(503, ["success" => false, "message" => "Unable to connect to the database. Please try again."]);
+}
 
 if ($method === "GET") {
     $resource = (string) ($_GET["resource"] ?? "overview");
@@ -55,9 +76,24 @@ if ($method === "GET") {
             case "listings":
                 $category = (string) ($_GET["category"] ?? "all");
                 $txType = (string) ($_GET["transaction_type"] ?? "all");
+                $approvalStatus = (string) ($_GET["approval_status"] ?? "all");
+                if ($approvalStatus !== "all" && !in_array($approvalStatus, AdminModel::VALID_APPROVAL_STATUSES, true)) {
+                    $approvalStatus = "all";
+                }
                 adminApiResponse(200, [
                     "success" => true,
-                    "data" => $model->listListings($search, $category, $txType, $page, 12),
+                    "data" => $model->listListings($search, $category, $txType, $page, 12, $approvalStatus),
+                ]);
+
+            case "forum_posts":
+                $category = (string) ($_GET["category"] ?? "all");
+                $approvalStatus = (string) ($_GET["approval_status"] ?? "all");
+                if ($approvalStatus !== "all" && !in_array($approvalStatus, AdminModel::VALID_APPROVAL_STATUSES, true)) {
+                    $approvalStatus = "all";
+                }
+                adminApiResponse(200, [
+                    "success" => true,
+                    "data" => $model->listForumPosts($search, $category, $approvalStatus, $page, 12),
                 ]);
 
             case "categories":
@@ -114,7 +150,16 @@ if ($method === "POST") {
                 $fullName = trim((string) ($body["full_name"] ?? ""));
                 $email = strtolower(trim((string) ($body["email"] ?? "")));
                 $username = trim((string) ($body["username"] ?? ""));
-                $courseYear = trim((string) ($body["course_year"] ?? ""));
+                $hasAtomicCourse = array_key_exists("course", $body) || array_key_exists("year_level", $body);
+                if ($hasAtomicCourse) {
+                    $course = trim((string) ($body["course"] ?? ""));
+                    $yearLevel = trim((string) ($body["year_level"] ?? ""));
+                } else {
+                    $legacyCourseYear = trim((string) ($body["course_year"] ?? ""));
+                    $parts = $legacyCourseYear !== "" ? (preg_split('/\s*(?:·|-)\s*/u', $legacyCourseYear, 2) ?: [$legacyCourseYear]) : ["", ""];
+                    $course = trim((string) ($parts[0] ?? ""));
+                    $yearLevel = trim((string) ($parts[1] ?? ""));
+                }
                 $contactInfo = trim((string) ($body["contact_info"] ?? ""));
                 $password = (string) ($body["password"] ?? "");
                 $isAdmin = !empty($body["is_admin"]);
@@ -122,8 +167,8 @@ if ($method === "POST") {
                 if ($fullName === "" || $email === "" || $username === "") {
                     adminApiResponse(422, ["success" => false, "message" => "Full name, email, and username are required."]);
                 }
-                if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                    adminApiResponse(422, ["success" => false, "message" => "Please enter a valid email address."]);
+                if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !str_ends_with($email, "@iskolarngbayan.pup.edu.ph")) {
+                    adminApiResponse(422, ["success" => false, "message" => "Email must be a valid @iskolarngbayan.pup.edu.ph address."]);
                 }
                 if (!preg_match('/^[a-zA-Z0-9_.-]{3,50}$/', $username)) {
                     adminApiResponse(422, ["success" => false, "message" => "Username must be 3-50 characters (letters, numbers, _, ., -)."]);
@@ -150,7 +195,8 @@ if ($method === "POST") {
                     "full_name" => $fullName,
                     "email" => $email,
                     "username" => $username,
-                    "course_year" => $courseYear,
+                    "course" => mb_substr($course, 0, 150),
+                    "year_level" => mb_substr($yearLevel, 0, 30),
                     "contact_info" => $contactInfo,
                     "password" => $password,
                     "is_admin" => $isAdmin,
@@ -181,6 +227,65 @@ if ($method === "POST") {
         }
 
         if ($resource === "listings") {
+            if ($action === "approve" || $action === "reject") {
+                $listingId = (int) ($body["listing_id"] ?? 0);
+                $note = trim((string) ($body["approval_note"] ?? ""));
+                if ($listingId <= 0) {
+                    adminApiResponse(422, ["success" => false, "message" => "Invalid listing ID."]);
+                }
+                if (mb_strlen($note, "UTF-8") > 500) {
+                    adminApiResponse(422, ["success" => false, "message" => "Review note must be 500 characters or fewer."]);
+                }
+
+                $decision = $action === "approve" ? "approved" : "rejected";
+                $reviewed = $model->reviewListingApproval($listingId, $decision, $currentUserId, $note);
+                if ($reviewed === null) {
+                    adminApiResponse(404, ["success" => false, "message" => "Listing not found."]);
+                }
+
+                $sellerIdForNotif = (int) ($reviewed["seller_user_id"] ?? 0);
+                $listingTitleForNotif = (string) ($reviewed["name"] ?? "Your listing");
+                if ($sellerIdForNotif > 0) {
+                    $notifType = $decision === "approved" ? "listing_approved" : "listing_rejected";
+                    $notifTitle = $decision === "approved" ? "Listing Approved" : "Listing Rejected";
+                    $notifMessage = $decision === "approved"
+                        ? "Your listing \"{$listingTitleForNotif}\" has been approved and is now live in the marketplace."
+                        : "Your listing \"{$listingTitleForNotif}\" was not approved." . ($note !== "" ? " Reason: {$note}" : " Edit it in My Listings to resubmit.");
+                    createUserNotification(
+                        Database::getInstance()->getConnection(),
+                        $sellerIdForNotif,
+                        $notifType,
+                        $notifTitle,
+                        $notifMessage,
+                        "my_listings.php"
+                    );
+                }
+
+                $emailSent = false;
+                if (!empty($reviewed["seller_email"])) {
+                    try {
+                        $emailResult = sendListingApprovalEmailWithResend(
+                            (string) $reviewed["seller_email"],
+                            (string) ($reviewed["seller_name"] ?? $reviewed["seller_username"] ?? ""),
+                            (string) ($reviewed["name"] ?? "Your listing"),
+                            $decision,
+                            $note
+                        );
+                        $emailSent = (bool) ($emailResult["success"] ?? false);
+                    } catch (Throwable $mailErr) {
+                        error_log("Listing approval notice email failed: " . $mailErr->getMessage());
+                    }
+                }
+
+                $verb = $decision === "approved" ? "approved and published to the marketplace" : "rejected";
+                adminApiResponse(200, [
+                    "success" => true,
+                    "message" => "Listing #{$listingId} has been {$verb}.",
+                    "approval_status" => $decision,
+                    "email_sent" => $emailSent,
+                ]);
+            }
+
             if ($action === "create" || $action === "update") {
                 $listingId = (int) ($body["listing_id"] ?? 0);
                 $sellerUserId = (int) ($body["seller_user_id"] ?? $currentUserId);
@@ -191,6 +296,8 @@ if ($method === "POST") {
                 $condition = trim((string) ($body["item_condition"] ?? ""));
                 $description = trim((string) ($body["description"] ?? ""));
                 $imagePath = trim((string) ($body["image_path"] ?? ""));
+                $approvalStatus = trim((string) ($body["approval_status"] ?? ($action === "create" ? "approved" : "")));
+                $approvalNote = trim((string) ($body["approval_note"] ?? ""));
 
                 if ($imagePath === "") {
                     $imagePath = "images/iskofinds-logo.png";
@@ -211,6 +318,9 @@ if ($method === "POST") {
                 if (!in_array($condition, AdminModel::VALID_CONDITIONS, true)) {
                     adminApiResponse(422, ["success" => false, "message" => "Invalid item condition."]);
                 }
+                if ($approvalStatus !== "" && !in_array($approvalStatus, AdminModel::VALID_APPROVAL_STATUSES, true)) {
+                    adminApiResponse(422, ["success" => false, "message" => "Invalid approval status."]);
+                }
 
                 $payload = [
                     "seller_user_id" => $sellerUserId,
@@ -221,7 +331,12 @@ if ($method === "POST") {
                     "item_condition" => $condition,
                     "description" => $description,
                     "image_path" => $imagePath,
+                    "reviewed_by_user_id" => $currentUserId,
                 ];
+                if ($approvalStatus !== "") {
+                    $payload["approval_status"] = $approvalStatus;
+                    $payload["approval_note"] = $approvalNote;
+                }
 
                 if ($action === "create") {
                     $newId = $model->createListing($payload);
@@ -289,6 +404,75 @@ if ($method === "POST") {
             }
         }
 
+        if ($resource === "forum_posts") {
+            $postId = (int) ($body["post_id"] ?? 0);
+            if ($postId <= 0) {
+                adminApiResponse(422, ["success" => false, "message" => "Invalid forum post ID."]);
+            }
+
+            if ($action === "approve" || $action === "reject") {
+                $note = trim((string) ($body["approval_note"] ?? ""));
+                if (mb_strlen($note, "UTF-8") > 500) {
+                    adminApiResponse(422, ["success" => false, "message" => "Review note must be 500 characters or fewer."]);
+                }
+
+                $decision = $action === "approve" ? "approved" : "rejected";
+                $reviewed = $model->reviewForumPostApproval($postId, $decision, $currentUserId, $note);
+                if ($reviewed === null) {
+                    adminApiResponse(404, ["success" => false, "message" => "Forum post not found."]);
+                }
+
+                $authorIdForNotif = (int) ($reviewed["author_user_id"] ?? 0);
+                $postTitleForNotif = (string) ($reviewed["title"] ?? "Your forum post");
+                if ($authorIdForNotif > 0) {
+                    $notifType = $decision === "approved" ? "forum_approved" : "forum_rejected";
+                    $notifTitle = $decision === "approved" ? "Forum Post Approved" : "Forum Post Rejected";
+                    $notifMessage = $decision === "approved"
+                        ? "Your forum post \"{$postTitleForNotif}\" has been approved and is now live in the forum."
+                        : "Your forum post \"{$postTitleForNotif}\" was not approved." . ($note !== "" ? " Reason: {$note}" : " Edit it in My Forum Posts to resubmit.");
+                    createUserNotification(
+                        Database::getInstance()->getConnection(),
+                        $authorIdForNotif,
+                        $notifType,
+                        $notifTitle,
+                        $notifMessage,
+                        "my_forum_posts.php"
+                    );
+                }
+
+                $emailSent = false;
+                if (!empty($reviewed["author_email"])) {
+                    try {
+                        $emailResult = sendForumPostApprovalEmailWithResend(
+                            (string) $reviewed["author_email"],
+                            (string) ($reviewed["author_name"] ?? $reviewed["author_username"] ?? ""),
+                            (string) ($reviewed["title"] ?? "Your forum post"),
+                            $decision,
+                            $note
+                        );
+                        $emailSent = (bool) ($emailResult["success"] ?? false);
+                    } catch (Throwable $mailErr) {
+                        error_log("Forum post approval notice email failed: " . $mailErr->getMessage());
+                    }
+                }
+
+                $verb = $decision === "approved" ? "approved and published to the forum" : "rejected";
+                adminApiResponse(200, [
+                    "success" => true,
+                    "message" => "Forum post #{$postId} has been {$verb}.",
+                    "approval_status" => $decision,
+                    "email_sent" => $emailSent,
+                ]);
+            }
+
+            if ($action === "delete") {
+                if (!$model->deleteForumPost($postId)) {
+                    adminApiResponse(404, ["success" => false, "message" => "Forum post not found."]);
+                }
+                adminApiResponse(200, ["success" => true, "message" => "Forum post deleted."]);
+            }
+        }
+
         if ($resource === "inquiries" && $action === "delete") {
             $inquiryId = (int) ($body["inquiry_id"] ?? 0);
             if ($inquiryId <= 0) {
@@ -301,6 +485,8 @@ if ($method === "POST") {
         }
 
         adminApiResponse(400, ["success" => false, "message" => "Unsupported admin action."]);
+    } catch (InvalidArgumentException $e) {
+        adminApiResponse(422, ["success" => false, "message" => $e->getMessage()]);
     } catch (Throwable $e) {
         error_log("Admin API POST error: " . $e->getMessage());
         adminApiResponse(500, ["success" => false, "message" => "An error occurred while saving changes."]);

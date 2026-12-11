@@ -1,5 +1,8 @@
 import {
     AreaCode,
+    BaseChannel,
+    ChannelHandler,
+    ChannelType,
     ConnectionStatus,
     ConnectionStatusHandler,
     DirectChannelIdentifier,
@@ -15,6 +18,8 @@ const statusElement = document.getElementById("nexconnChatStatus");
 if (appElement && statusElement) {
     const csrfToken = appElement.dataset.csrfToken || "";
     const listingId = Number.parseInt(appElement.dataset.productId || "", 10);
+    const transactionId = Number.parseInt(appElement.dataset.transactionId || "", 10);
+    const peerUserId = Number.parseInt(appElement.dataset.peerUserId || "", 10);
     const blockToggleBtn = document.getElementById("chatBlockToggleBtn");
     const blockedCountEl = document.getElementById("chatBlockedCount");
     const blockedListEl = document.getElementById("blockedUsersList");
@@ -24,6 +29,8 @@ if (appElement && statusElement) {
     const listingContextEl = document.getElementById("chatListingContext");
     const listingContextBodyEl = document.getElementById("chatListingContextBody");
     const listingSellerNameEl = document.getElementById("chatListingSellerName");
+    const listingContextSubtitleEl = document.getElementById("chatListingContextSubtitle");
+    const listingContextBadgeEl = document.getElementById("chatListingContextBadge");
     const listingThumbEl = document.getElementById("chatListingThumb");
     const listingTitleEl = document.getElementById("chatListingTitle");
     const listingTxTypeEl = document.getElementById("chatListingTxType");
@@ -32,6 +39,7 @@ if (appElement && statusElement) {
     const listingCollapseBtn = document.getElementById("chatListingCollapseBtn");
     const listingDismissBtn = document.getElementById("chatListingDismissBtn");
     const sendListingBtn = document.getElementById("chatSendListingBtn");
+    const requestTxBtn = document.getElementById("chatRequestTxBtn");
     const viewListingLink = document.getElementById("chatViewListingLink");
     let chatApp = null;
     let activePeerNexconnId = "";
@@ -41,6 +49,8 @@ if (appElement && statusElement) {
     let blockedUsersList = [];
     const blockedNexconnIds = new Set();
     const blockedByNexconnIds = new Set();
+    let lastSafetySyncAt = 0;
+    let safetySyncPromise = null;
     let profanityRules = { high: [], medium: [], low: [] };
     let safetyBannerTimer = null;
     const channelListNotReadyCode = 39005;
@@ -131,6 +141,21 @@ if (appElement && statusElement) {
             fill: var(--pup-maroon, #800000) !important;
             stroke: var(--pup-maroon, #800000) !important;
         }
+        .nc-channel-detail-bar .info {
+            cursor: pointer;
+            border-radius: 10px;
+            padding: 4px 8px;
+            transition: background-color 140ms ease;
+        }
+
+        .nc-channel-detail-bar .info:hover {
+            background-color: rgba(128, 0, 0, 0.06);
+        }
+
+        .nc-channel-detail-bar .info:hover .name {
+            color: var(--pup-maroon, #800000) !important;
+            text-decoration: underline;
+        }
     `;
 
     function setStatus(message, state = "loading") {
@@ -183,23 +208,46 @@ if (appElement && statusElement) {
             .trim();
     }
 
-    function matchesProfanityRulesLocally(text) {
-        const raw = String(text || "").toLowerCase().trim();
-        const norm = normalizeForProfanityCheck(text);
-        if (!raw && !norm) {
-            return false;
+    function evaluateProfanityLocally(text) {
+        const trimmed = String(text || "").trim();
+        if (!trimmed || trimmed.startsWith("[IskoFinds Moderation")) {
+            return { flagged: false, severity: "low", matched: [] };
         }
+        const raw = trimmed.toLowerCase();
+        const norm = normalizeForProfanityCheck(trimmed);
+        if (!raw && !norm) {
+            return { flagged: false, severity: "low", matched: [] };
+        }
+
+        const matched = [];
+        const severityOrder = { low: 1, medium: 2, high: 3 };
+        let highestSeverity = "low";
+
         for (const level of ["high", "medium", "low"]) {
             const words = Array.isArray(profanityRules[level]) ? profanityRules[level] : [];
             for (const word of words) {
                 const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
                 const re = new RegExp(`\\b${escaped}\\b`, "i");
                 if (re.test(raw) || (norm && re.test(norm))) {
-                    return true;
+                    if (!matched.includes(word)) {
+                        matched.push(word);
+                    }
+                    if (severityOrder[level] > severityOrder[highestSeverity]) {
+                        highestSeverity = level;
+                    }
                 }
             }
         }
-        return false;
+
+        return {
+            flagged: matched.length > 0,
+            severity: highestSeverity,
+            matched
+        };
+    }
+
+    function matchesProfanityRulesLocally(text) {
+        return evaluateProfanityLocally(text).flagged;
     }
 
     function extractMessageText(messageOrParams) {
@@ -224,26 +272,62 @@ if (appElement && statusElement) {
         return "";
     }
 
+    function isPeerBlocked(peerId) {
+        const cleanId = String(peerId || "").trim();
+        return cleanId !== "" && (blockedNexconnIds.has(cleanId) || blockedByNexconnIds.has(cleanId));
+    }
+
+    function isActivePeerBlocked() {
+        return isPeerBlocked(activePeerNexconnId);
+    }
+
     function syncComposerLock(rootNode, locked) {
         if (!rootNode) {
             return;
         }
+        const applyLockToRoot = (sr) => {
+            sr.querySelectorAll("nc-input-provider, .nc-input-provider").forEach((composerEl) => {
+                composerEl.style.pointerEvents = locked ? "none" : "";
+                composerEl.style.opacity = locked ? "0.45" : "";
+                composerEl.setAttribute("aria-disabled", locked ? "true" : "false");
+                if ("inert" in composerEl) {
+                    composerEl.inert = locked;
+                }
+            });
+            sr.querySelectorAll("textarea, [contenteditable='true'], [contenteditable='false'], input[type='file'], .nc-input-send-button").forEach((inputEl) => {
+                if (inputEl.matches("textarea")) {
+                    inputEl.disabled = locked;
+                    inputEl.placeholder = locked
+                        ? "Messaging is disabled because this user is blocked."
+                        : "";
+                } else if (inputEl.matches("input[type='file']")) {
+                    inputEl.disabled = locked;
+                    if (locked) {
+                        inputEl.value = "";
+                    }
+                } else if (inputEl.hasAttribute("contenteditable")) {
+                    inputEl.setAttribute("contenteditable", locked ? "false" : "true");
+                } else {
+                    inputEl.style.pointerEvents = locked ? "none" : "";
+                    inputEl.style.opacity = locked ? "0.45" : "";
+                }
+            });
+        };
         const walk = (el) => {
+            if (!(el instanceof Element)) {
+                return;
+            }
+            if (el.matches("nc-input-provider")) {
+                el.style.pointerEvents = locked ? "none" : "";
+                el.style.opacity = locked ? "0.45" : "";
+                el.setAttribute("aria-disabled", locked ? "true" : "false");
+                if ("inert" in el) {
+                    el.inert = locked;
+                }
+            }
             const sr = el.shadowRoot;
             if (sr) {
-                sr.querySelectorAll("textarea, [contenteditable='true'], .nc-input-send-button").forEach((inputEl) => {
-                    if (inputEl.matches("textarea")) {
-                        inputEl.disabled = locked;
-                        inputEl.placeholder = locked
-                            ? "Messaging is disabled because this user is blocked."
-                            : "";
-                    } else if (inputEl.matches("[contenteditable='true']")) {
-                        inputEl.setAttribute("contenteditable", locked ? "false" : "true");
-                    } else {
-                        inputEl.style.pointerEvents = locked ? "none" : "";
-                        inputEl.style.opacity = locked ? "0.45" : "";
-                    }
-                });
+                applyLockToRoot(sr);
                 sr.querySelectorAll("*").forEach(walk);
             }
         };
@@ -270,10 +354,17 @@ if (appElement && statusElement) {
         appElement.classList.toggle("is-chat-blocked", isEitherBlocked);
         syncComposerLock(appElement.querySelector("nc-chat-ui-app-provider"), isEitherBlocked);
 
+        if (listingContextEl && activeListingPeerId) {
+            listingContextEl.classList.toggle(
+                "d-none",
+                activePeerNexconnId !== activeListingPeerId || isEitherBlocked
+            );
+        }
+
         if (isBlockedByMe) {
-            showSafetyBanner("You have blocked this user. Unblock them to send or receive messages.", "danger");
+            showSafetyBanner("You have blocked this user. Their listings, comments, forum posts, and messages are hidden from each other.", "danger");
         } else if (isBlockedByPeer) {
-            showSafetyBanner("You cannot message this user because they have blocked you.", "danger");
+            showSafetyBanner("You cannot interact with this user because they have blocked you.", "danger");
         } else if (safetyBannerEl && safetyBannerEl.classList.contains("alert-danger")) {
             hideSafetyBanner();
         }
@@ -353,15 +444,49 @@ if (appElement && statusElement) {
         updateBlockUI();
     }
 
-    async function loadSafetyStatus() {
-        try {
-            const payload = await requestJson("api/chat_safety.php?action=status", {
-                headers: { "Accept": "application/json" }
-            });
-            applySafetyState(payload);
-        } catch (error) {
-            console.warn("Unable to load chat safety status.", error);
+    async function loadSafetyStatus(force = false) {
+        const now = Date.now();
+        if (!force && safetySyncPromise) {
+            return safetySyncPromise;
         }
+        if (!force && now - lastSafetySyncAt < 3000) {
+            return;
+        }
+        safetySyncPromise = (async () => {
+            try {
+                const payload = await requestJson("api/chat_safety.php?action=status", {
+                    headers: { "Accept": "application/json" }
+                });
+                lastSafetySyncAt = Date.now();
+                applySafetyState(payload);
+            } catch (error) {
+                console.warn("Unable to load chat safety status.", error);
+            } finally {
+                safetySyncPromise = null;
+            }
+        })();
+        return safetySyncPromise;
+    }
+
+    async function ensurePeerNotBlocked(peerId) {
+        const cleanId = String(peerId || activePeerNexconnId || "").trim();
+        if (!cleanId) {
+            return false;
+        }
+        if (isPeerBlocked(cleanId)) {
+            updateBlockUI();
+            showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
+            return true;
+        }
+        if (Date.now() - lastSafetySyncAt >= 4000) {
+            await loadSafetyStatus(true);
+            if (isPeerBlocked(cleanId)) {
+                updateBlockUI();
+                showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
+                return true;
+            }
+        }
+        return false;
     }
 
     async function toggleBlockUser({ blockedUserId = null, peerNexconnId = "", shouldBlock = true }) {
@@ -408,8 +533,8 @@ if (appElement && statusElement) {
         }
     }
 
-    async function checkAndFlagMessage({ text, peerNexconnId = "", channelId = "", direction = "outgoing" }) {
-        if (!text || !matchesProfanityRulesLocally(text)) {
+    async function checkAndFlagMessage({ text, peerNexconnId = "", channelId = "", direction = "outgoing", wasBlocked = false }) {
+        if (!text || String(text).trim().startsWith("[IskoFinds Moderation") || !matchesProfanityRulesLocally(text)) {
             return;
         }
         try {
@@ -424,10 +549,11 @@ if (appElement && statusElement) {
                     message_text: text,
                     peer_nexconn_id: peerNexconnId,
                     channel_id: channelId,
-                    direction
+                    direction,
+                    was_blocked: Boolean(wasBlocked)
                 })
             });
-            if (result.flagged) {
+            if (result.flagged && !wasBlocked) {
                 const matchedText = Array.isArray(result.matched) ? result.matched.join(", ") : "";
                 showSafetyBanner(
                     `Auto-flagged (${result.severity} severity): A ${direction} message matched monitored keywords (${matchedText}) and was logged for moderation review.`,
@@ -438,6 +564,92 @@ if (appElement && statusElement) {
         } catch (error) {
             console.warn("Chat auto-flagging check failed.", error);
         }
+    }
+
+    function installOutgoingSafetyGuard(app) {
+        const messageModule = app?._ctx?.message;
+        if (!messageModule || typeof messageModule.sendMessage !== "function") {
+            return false;
+        }
+        if (messageModule.__iskofindsSafetyGuarded) {
+            return true;
+        }
+
+        const originalSendMessage = messageModule.sendMessage.bind(messageModule);
+        messageModule.sendMessage = async function (channelIdentifier, params) {
+            const peerId = String(channelIdentifier?.channelId || activePeerNexconnId || "");
+            if (await ensurePeerNotBlocked(peerId)) {
+                return { isOk: false, code: -1002, data: null };
+            }
+
+            const text = extractMessageText(params);
+            if (text) {
+                const localEval = evaluateProfanityLocally(text);
+                if (localEval.flagged && localEval.severity === "high") {
+                    const matchedText = localEval.matched.join(", ");
+                    showSafetyBanner(
+                        `Message blocked: Prohibited high-severity content detected (${matchedText}). Your message was not sent and a violation report was sent to administrators.`,
+                        "danger",
+                        12000
+                    );
+                    void checkAndFlagMessage({
+                        text,
+                        peerNexconnId: peerId,
+                        channelId: peerId,
+                        direction: "outgoing",
+                        wasBlocked: true
+                    });
+                    return { isOk: false, code: -1001, data: null };
+                }
+                if (localEval.flagged) {
+                    void checkAndFlagMessage({
+                        text,
+                        peerNexconnId: peerId,
+                        channelId: peerId,
+                        direction: "outgoing",
+                        wasBlocked: false
+                    });
+                }
+            }
+
+            return originalSendMessage(channelIdentifier, params);
+        };
+
+        if (typeof messageModule._sendMultiMediaMessage === "function") {
+            const originalSendMultiMedia = messageModule._sendMultiMediaMessage.bind(messageModule);
+            messageModule._sendMultiMediaMessage = async function (factory, channelIdentifier, files) {
+                const peerId = String(channelIdentifier?.channelId || activePeerNexconnId || "");
+                if (await ensurePeerNotBlocked(peerId)) {
+                    return;
+                }
+                return originalSendMultiMedia(factory, channelIdentifier, files);
+            };
+        }
+
+        if (typeof messageModule.resendMessage === "function") {
+            const originalResendMessage = messageModule.resendMessage.bind(messageModule);
+            messageModule.resendMessage = async function (messageModel) {
+                const peerId = String(messageModel?.channelIdentifier?.channelId || activePeerNexconnId || "");
+                if (await ensurePeerNotBlocked(peerId)) {
+                    return;
+                }
+                return originalResendMessage(messageModel);
+            };
+        }
+
+        if (typeof messageModule._push2SendQueue === "function") {
+            const originalPush2SendQueue = messageModule._push2SendQueue.bind(messageModule);
+            messageModule._push2SendQueue = async function (channelIdentifier, messageModel, params, generation) {
+                const peerId = String(channelIdentifier?.channelId || activePeerNexconnId || "");
+                if (await ensurePeerNotBlocked(peerId)) {
+                    return;
+                }
+                return originalPush2SendQueue(channelIdentifier, messageModel, params, generation);
+            };
+        }
+
+        messageModule.__iskofindsSafetyGuarded = true;
+        return true;
     }
 
     function installChatTheme(element) {
@@ -452,6 +664,17 @@ if (appElement && statusElement) {
         themeStyle.textContent = chatThemeStyles;
         shadowRoot.append(themeStyle);
 
+        if (element.tagName && element.tagName.toLowerCase() === "nc-channel-detail-bar-provider") {
+            shadowRoot.addEventListener("click", (event) => {
+                const target = event.target instanceof Element ? event.target : null;
+                if (!target || !target.closest(".nc-channel-detail-bar .info")) {
+                    return;
+                }
+                event.stopPropagation();
+                void openActivePeerProfile();
+            });
+        }
+
         const observer = new MutationObserver((records) => {
             for (const record of records) {
                 for (const node of record.addedNodes) {
@@ -460,6 +683,9 @@ if (appElement && statusElement) {
                     }
                     installChatTheme(node);
                     node.querySelectorAll("*").forEach(installChatTheme);
+                    if (isActivePeerBlocked()) {
+                        syncComposerLock(node, true);
+                    }
                 }
             }
         });
@@ -467,6 +693,9 @@ if (appElement && statusElement) {
         chatThemeObservers.push(observer);
 
         shadowRoot.querySelectorAll("*").forEach(installChatTheme);
+        if (isActivePeerBlocked()) {
+            syncComposerLock(element, true);
+        }
     }
 
     async function openChannelWhenReady(identifier) {
@@ -525,6 +754,24 @@ if (appElement && statusElement) {
         return `₱${price.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
 
+    async function openActivePeerProfile() {
+        if (!activePeerNexconnId || isActivePeerBlocked()) {
+            return;
+        }
+        let cached = profileCache.get(activePeerNexconnId);
+        if (!cached || !cached.appUserId) {
+            try {
+                await getUserProfiles([activePeerNexconnId]);
+                cached = profileCache.get(activePeerNexconnId);
+            } catch {
+                // Ignore profile lookup errors.
+            }
+        }
+        if (cached && Number.isInteger(Number(cached.appUserId)) && Number(cached.appUserId) > 0) {
+            window.location.href = `seller.php?id=${encodeURIComponent(String(cached.appUserId))}`;
+        }
+    }
+
     function updateActivePeerBadge() {
         if (!activePeerBadgeEl) {
             return;
@@ -532,6 +779,7 @@ if (appElement && statusElement) {
         if (!activePeerNexconnId) {
             activePeerBadgeEl.classList.add("d-none");
             activePeerBadgeEl.textContent = "";
+            activePeerBadgeEl.removeAttribute("href");
             return;
         }
         const cached = profileCache.get(activePeerNexconnId);
@@ -541,7 +789,29 @@ if (appElement && statusElement) {
             return;
         }
         activePeerBadgeEl.textContent = `Chatting with: ${displayName}`;
+        const appUserId = Number(cached?.appUserId || 0);
+        if (appUserId > 0 && !isActivePeerBlocked()) {
+            activePeerBadgeEl.href = `seller.php?id=${encodeURIComponent(String(appUserId))}`;
+            activePeerBadgeEl.title = `View ${displayName}'s profile`;
+            activePeerBadgeEl.classList.remove("pe-none");
+        } else {
+            activePeerBadgeEl.removeAttribute("href");
+            activePeerBadgeEl.title = "";
+            activePeerBadgeEl.classList.add("pe-none");
+        }
         activePeerBadgeEl.classList.remove("d-none");
+    }
+
+    function formatTransactionStatusLabel(status) {
+        const map = {
+            pending: "Pending",
+            accepted: "Accepted",
+            completed: "Completed",
+            declined: "Declined",
+            cancelled: "Cancelled"
+        };
+        const key = String(status || "").toLowerCase();
+        return map[key] || (key ? key.charAt(0).toUpperCase() + key.slice(1) : "Active");
     }
 
     function renderListingContext(listing, peerId) {
@@ -550,13 +820,36 @@ if (appElement && statusElement) {
         }
         activeListingContext = listing;
         activeListingPeerId = peerId || "";
+        const isTxContext = Number.isInteger(listing.transactionId) && listing.transactionId > 0;
+        const txStatusLabel = isTxContext ? formatTransactionStatusLabel(listing.transactionStatus) : "";
 
         if (listingSellerNameEl) {
-            listingSellerNameEl.textContent = listing.sellerName || "Seller";
+            listingSellerNameEl.textContent = listing.sellerName || (isTxContext ? (listing.peerRoleLabel || "User") : "Seller");
+            const cachedPeer = peerId ? profileCache.get(peerId) : null;
+            const peerAppId = Number(cachedPeer?.appUserId || 0);
+            if (listingSellerNameEl.tagName === "A") {
+                if (peerAppId > 0 && !isPeerBlocked(peerId)) {
+                    listingSellerNameEl.href = `seller.php?id=${encodeURIComponent(String(peerAppId))}`;
+                    listingSellerNameEl.title = `View ${listingSellerNameEl.textContent}'s profile`;
+                } else {
+                    listingSellerNameEl.removeAttribute("href");
+                    listingSellerNameEl.title = "";
+                }
+            }
+        }
+        if (listingContextSubtitleEl) {
+            listingContextSubtitleEl.textContent = isTxContext
+                ? `· Transaction #${listing.transactionId}`
+                : "· You're inquiring about this item";
+        }
+        if (listingContextBadgeEl) {
+            listingContextBadgeEl.innerHTML = isTxContext
+                ? `<i class="bi bi-receipt-cutoff"></i> Transaction #${listing.transactionId} · ${txStatusLabel}`
+                : '<i class="bi bi-chat-dots-fill"></i> Inquired';
         }
         if (listingThumbEl) {
             listingThumbEl.src = listing.image || "images/no-image.jpg";
-            listingThumbEl.alt = listing.name || "Inquired item";
+            listingThumbEl.alt = listing.name || (isTxContext ? "Transaction item" : "Inquired item");
         }
         if (listingTitleEl) {
             listingTitleEl.textContent = listing.name || "Marketplace Listing";
@@ -572,12 +865,38 @@ if (appElement && statusElement) {
         if (listingPriceEl) {
             listingPriceEl.textContent = formatListingPrice(listing);
         }
-        if (viewListingLink) {
-            const params = new URLSearchParams();
-            if (listing.name) {
-                params.set("search", listing.name);
+        if (sendListingBtn) {
+            sendListingBtn.innerHTML = isTxContext
+                ? '<i class="bi bi-send-fill me-1"></i>Send Transaction to Chat'
+                : '<i class="bi bi-send-fill me-1"></i>Send Item to Chat';
+        }
+        if (requestTxBtn) {
+            requestTxBtn.classList.toggle("d-none", isTxContext);
+            if (!isTxContext) {
+                if (listing.viewerHasActiveTransaction) {
+                    requestTxBtn.disabled = true;
+                    requestTxBtn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Request Pending';
+                } else if (listing.isInProcess) {
+                    requestTxBtn.disabled = false;
+                    requestTxBtn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Request Backup Transaction';
+                } else {
+                    requestTxBtn.disabled = false;
+                    requestTxBtn.innerHTML = '<i class="bi bi-bag-check-fill me-1"></i>Request Transaction';
+                }
             }
-            viewListingLink.href = params.toString() ? `products.php?${params.toString()}` : "products.php";
+        }
+        if (viewListingLink) {
+            if (isTxContext && !listing.listingId) {
+                viewListingLink.href = "transactions.php";
+                viewListingLink.textContent = "View Transactions";
+            } else {
+                const params = new URLSearchParams();
+                if (listing.name) {
+                    params.set("search", listing.name);
+                }
+                viewListingLink.href = params.toString() ? `listings.php?${params.toString()}` : "listings.php";
+                viewListingLink.textContent = "View Listing";
+            }
         }
 
         listingContextEl.classList.remove("d-none");
@@ -589,8 +908,12 @@ if (appElement && statusElement) {
         await loadSafetyStatus();
 
         const requestBody = {};
-        if (Number.isInteger(listingId) && listingId > 0) {
+        if (Number.isInteger(transactionId) && transactionId > 0) {
+            requestBody.transaction_id = transactionId;
+        } else if (Number.isInteger(listingId) && listingId > 0) {
             requestBody.listing_id = listingId;
+        } else if (Number.isInteger(peerUserId) && peerUserId > 0) {
+            requestBody.peer_user_id = peerUserId;
         }
 
         const session = await requestJson("api/nexconn_token.php", {
@@ -638,9 +961,47 @@ if (appElement && statusElement) {
             throw new Error("Nexconn ChatUI could not be initialized.");
         }
 
+        const outgoingSafetyGuardInstalled = installOutgoingSafetyGuard(chatApp);
+
         const chatChannels = new Map();
         let channelListLoaded = false;
         let conversationSelected = false;
+
+        function applyUnreadDisplay(unreadMessages, unreadConversations) {
+            const safeMessages = Math.max(0, Number.parseInt(String(unreadMessages ?? 0), 10) || 0);
+            const safeConversations = Math.max(
+                0,
+                Number.parseInt(String(unreadConversations ?? (safeMessages > 0 ? 1 : 0)), 10) || 0
+            );
+            try {
+                window.localStorage.setItem("pupmarket_unread_chats", String(safeMessages));
+            } catch {
+                // Ignore storage errors.
+            }
+            const badgeText = safeMessages > 99 ? "99+" : String(safeMessages);
+            document.querySelectorAll("[data-nav-chat-badge]").forEach((badge) => {
+                badge.textContent = badgeText;
+                badge.classList.toggle("d-none", safeMessages === 0);
+                badge.setAttribute(
+                    "aria-label",
+                    `${safeMessages} unread chat message${safeMessages === 1 ? "" : "s"}`
+                );
+            });
+            const summary = document.getElementById("nexconnUnreadSummary");
+            if (!summary) {
+                return;
+            }
+
+            if (safeMessages > 0) {
+                summary.textContent =
+                    `${safeConversations} unread conversation${safeConversations === 1 ? "" : "s"} · ` +
+                    `${safeMessages} unread message${safeMessages === 1 ? "" : "s"}`;
+                summary.dataset.state = "unread";
+            } else {
+                summary.textContent = "No unread conversations.";
+                summary.dataset.state = "clear";
+            }
+        }
 
         function updateUnreadSummary() {
             const unreadChannels = [...chatChannels.values()]
@@ -649,33 +1010,51 @@ if (appElement && statusElement) {
                 (total, channel) => total + Number(channel.unreadCount),
                 0
             );
+            applyUnreadDisplay(unreadMessages, unreadChannels.length);
+        }
+
+        async function refreshUnreadFromEngine() {
+            let unreadConversations = 0;
+            let unreadMessages = 0;
+            let resolved = false;
+
             try {
-                window.localStorage.setItem("pupmarket_unread_chats", String(unreadMessages));
+                const channelsResult = await BaseChannel.getUnreadChannels([ChannelType.DIRECT]);
+                if (channelsResult && channelsResult.isOk && Array.isArray(channelsResult.data)) {
+                    const activeUnread = channelsResult.data.filter(
+                        (ch) => Number(ch?.unreadCount) > 0
+                    );
+                    unreadConversations = activeUnread.length;
+                    unreadMessages = activeUnread.reduce(
+                        (sum, ch) => sum + (Number(ch?.unreadCount) || 0),
+                        0
+                    );
+                    resolved = true;
+                }
             } catch {
-                // Ignore storage errors.
-            }
-            const badgeText = unreadMessages > 99 ? "99+" : String(unreadMessages);
-            document.querySelectorAll("[data-nav-chat-badge]").forEach((badge) => {
-                badge.textContent = badgeText;
-                badge.classList.toggle("d-none", unreadMessages === 0);
-                badge.setAttribute(
-                    "aria-label",
-                    `${unreadMessages} unread chat message${unreadMessages === 1 ? "" : "s"}`
-                );
-            });
-            const summary = document.getElementById("nexconnUnreadSummary");
-            if (!summary) {
-                return;
+                // Fall back to getTotalUnreadCount below.
             }
 
-            if (unreadMessages > 0) {
-                summary.textContent =
-                    `${unreadChannels.length} unread conversation${unreadChannels.length === 1 ? "" : "s"} · ` +
-                    `${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}`;
-                summary.dataset.state = "unread";
-            } else {
-                summary.textContent = "No unread conversations.";
-                summary.dataset.state = "clear";
+            if (!resolved || unreadMessages === 0) {
+                try {
+                    const totalResult = await BaseChannel.getTotalUnreadCount();
+                    if (totalResult && totalResult.isOk && typeof totalResult.data === "number") {
+                        const totalCount = Math.max(0, totalResult.data);
+                        if (!resolved || totalCount > unreadMessages) {
+                            unreadMessages = totalCount;
+                            if (totalCount > 0 && unreadConversations === 0) {
+                                unreadConversations = 1;
+                            }
+                            resolved = true;
+                        }
+                    }
+                } catch {
+                    // Ignore transient engine errors.
+                }
+            }
+
+            if (resolved) {
+                applyUnreadDisplay(unreadMessages, unreadConversations);
             }
         }
 
@@ -727,16 +1106,28 @@ if (appElement && statusElement) {
                 model?.channelId || model?.channelIdentifier?.channelId || ""
             );
             updateBlockUI();
+            void loadSafetyStatus(true);
             updateActivePeerBadge();
             if (activePeerNexconnId && !profileCache.has(activePeerNexconnId)) {
                 void getUserProfiles([activePeerNexconnId]).catch(() => {});
             }
             if (listingContextEl && activeListingPeerId) {
-                listingContextEl.classList.toggle("d-none", activePeerNexconnId !== activeListingPeerId);
+                const peerBlocked =
+                    blockedNexconnIds.has(activePeerNexconnId) ||
+                    blockedByNexconnIds.has(activePeerNexconnId);
+                listingContextEl.classList.toggle(
+                    "d-none",
+                    activePeerNexconnId !== activeListingPeerId || peerBlocked
+                );
             }
             setStatus("Conversation opened. Messages appear here.", "connected");
+            window.setTimeout(() => void refreshUnreadFromEngine(), 400);
+            window.setTimeout(() => void refreshUnreadFromEngine(), 1200);
         });
         chatApp.addEventListener("MESSAGE_WILL_SEND", ({ data }) => {
+            if (outgoingSafetyGuardInstalled) {
+                return;
+            }
             const peerId = String(data?.channelIdentifier?.channelId || activePeerNexconnId || "");
             if (peerId && (blockedNexconnIds.has(peerId) || blockedByNexconnIds.has(peerId))) {
                 showSafetyBanner("Messaging is disabled because this user is blocked.", "danger");
@@ -773,10 +1164,27 @@ if (appElement && statusElement) {
         appElement.replaceChildren(chatRoot);
         installChatTheme(chatRoot);
 
+        NCEngine.addChannelHandler(
+            "pupmarket-chat-unread",
+            new ChannelHandler({
+                onChannelsSyncComplete() {
+                    void refreshUnreadFromEngine();
+                },
+                onChannelUnreadStatusSync() {
+                    void refreshUnreadFromEngine();
+                },
+                onChannelStatusSyncCompleted() {
+                    void refreshUnreadFromEngine();
+                }
+            })
+        );
+
         NCEngine.addMessageHandler(
             "pupmarket-safety-handler",
             new MessageHandler({
                 onMessageReceived({ messages }) {
+                    void refreshUnreadFromEngine();
+                    window.setTimeout(() => void refreshUnreadFromEngine(), 450);
                     if (!Array.isArray(messages)) {
                         return;
                     }
@@ -786,7 +1194,7 @@ if (appElement && statusElement) {
                             continue;
                         }
                         const text = extractMessageText(msg);
-                        if (text) {
+                        if (text && !text.trim().startsWith("[IskoFinds Moderation")) {
                             void checkAndFlagMessage({
                                 text,
                                 peerNexconnId: senderId,
@@ -816,15 +1224,26 @@ if (appElement && statusElement) {
         }
 
         setStatus("Connected to Nexconn.", "connected");
+        void refreshUnreadFromEngine();
+        window.setTimeout(() => void refreshUnreadFromEngine(), 700);
+        window.setTimeout(() => void refreshUnreadFromEngine(), 2000);
         if (session.peer) {
-            setStatus("Opening the seller conversation…", "loading");
+            const txId = session.listing && Number.isInteger(session.listing.transactionId)
+                ? session.listing.transactionId
+                : null;
+            setStatus(
+                txId
+                    ? `Opening conversation for Transaction #${txId}…`
+                    : (session.listing ? "Opening the seller conversation…" : "Opening conversation…"),
+                "loading"
+            );
             const opened = await openChannelWhenReady(
                 new DirectChannelIdentifier(session.peer.userId)
             );
             if (!opened.isOk) {
-                console.error("Nexconn could not open the seller channel.", { code: opened.code });
+                console.error("Nexconn could not open the peer channel.", { code: opened.code });
                 setStatus(
-                    `Could not open the seller chat (Nexconn code ${opened.code}). Choose another conversation or try again.`,
+                    `Could not open the chat (Nexconn code ${opened.code}). Choose another conversation or try again.`,
                     "error"
                 );
             } else {
@@ -832,6 +1251,7 @@ if (appElement && statusElement) {
                 if (session.peer.name) {
                     profileCache.set(session.peer.userId, {
                         userId: session.peer.userId,
+                        appUserId: session.peer.appUserId || 0,
                         name: session.peer.name,
                         avatarUrl: session.peer.avatarUrl || undefined
                     });
@@ -841,7 +1261,14 @@ if (appElement && statusElement) {
                 }
                 updateBlockUI();
                 updateActivePeerBadge();
-                setStatus("Conversation opened. You can message the seller here.", "connected");
+                setStatus(
+                    txId
+                        ? `Conversation opened for Transaction #${txId}. You can coordinate your meetup here.`
+                        : (session.listing
+                            ? "Conversation opened. You can message the seller here."
+                            : "Conversation opened. You can message here."),
+                    "connected"
+                );
             }
         } else {
             updateIdleStatus();
@@ -875,6 +1302,7 @@ if (appElement && statusElement) {
             }
             sendListingBtn.disabled = true;
             const originalHtml = sendListingBtn.innerHTML;
+            const isTxContext = Number.isInteger(activeListingContext.transactionId) && activeListingContext.transactionId > 0;
             const priceText = formatListingPrice(activeListingContext);
             const parts = [
                 activeListingContext.name,
@@ -882,7 +1310,9 @@ if (appElement && statusElement) {
                 activeListingContext.transactionType ? `· ${activeListingContext.transactionType}` : "",
                 activeListingContext.condition ? `· ${activeListingContext.condition}` : ""
             ].filter(Boolean).join(" ") + ")";
-            const inquiryText = `Hi! I'm inquiring about: ${parts}. Is this still available?`;
+            const inquiryText = isTxContext
+                ? `Hi! Following up on Transaction #${activeListingContext.transactionId} (${formatTransactionStatusLabel(activeListingContext.transactionStatus)}) for ${parts}.`
+                : `Hi! I'm inquiring about: ${parts}. Is this still available?`;
 
             try {
                 const res = await chatApp.sendMessage(
@@ -908,14 +1338,94 @@ if (appElement && statusElement) {
         });
     }
 
+    if (requestTxBtn) {
+        requestTxBtn.addEventListener("click", async () => {
+            if (!activeListingContext || !activeListingContext.listingId || requestTxBtn.disabled) {
+                return;
+            }
+            if (activeListingPeerId && (blockedNexconnIds.has(activeListingPeerId) || blockedByNexconnIds.has(activeListingPeerId))) {
+                showSafetyBanner("Cannot request a transaction because this user is blocked.", "danger");
+                return;
+            }
+            const alreadyPending = Boolean(activeListingContext.isInProcess && !activeListingContext.viewerHasActiveTransaction);
+            const confirmed = await window.IskoFindsDialog.confirm(
+                alreadyPending
+                    ? {
+                        title: "Item Already Pending",
+                        message: "This item already has an ongoing transaction with another buyer. Do you still want to send a backup transaction request?",
+                        detail: "Your request will be queued in case the ongoing transaction does not complete, and you will be notified whether it is completed or falls through. IskoFinds does not process or hold payment.",
+                        confirmText: "Send Backup Request",
+                        variant: "warning",
+                        icon: "bi-hourglass-split"
+                    }
+                    : {
+                        title: "Request Transaction",
+                        message: "Send a transaction request to this seller?",
+                        detail: "This records an agreement only; IskoFinds will not process or hold payment.",
+                        confirmText: "Send Request",
+                        variant: "pup",
+                        icon: "bi-bag-check-fill"
+                    }
+            );
+            if (!confirmed) {
+                return;
+            }
+
+            requestTxBtn.disabled = true;
+            const originalHtml = requestTxBtn.innerHTML;
+            requestTxBtn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Sending…';
+
+            const formData = new FormData();
+            formData.set("action", "create");
+            formData.set("listing_id", String(activeListingContext.listingId));
+
+            try {
+                const payload = await requestJson("api/transactions.php", {
+                    method: "POST",
+                    headers: {
+                        "X-CSRF-Token": csrfToken
+                    },
+                    body: formData
+                });
+                activeListingContext.isInProcess = true;
+                activeListingContext.viewerHasActiveTransaction = true;
+                requestTxBtn.innerHTML = payload.isQueued
+                    ? '<i class="bi bi-hourglass-split me-1"></i>Backup Request Queued'
+                    : '<i class="bi bi-check-circle-fill me-1"></i>Request Sent';
+                showSafetyBanner(
+                    payload.message || "Transaction request sent! Track or confirm it on the Transactions page.",
+                    "success",
+                    8000
+                );
+            } catch (error) {
+                showSafetyBanner(
+                    error instanceof Error ? error.message : "Unable to send the transaction request.",
+                    "danger"
+                );
+                requestTxBtn.innerHTML = originalHtml;
+                requestTxBtn.disabled = false;
+            }
+        });
+    }
+
     if (blockToggleBtn) {
         blockToggleBtn.addEventListener("click", async () => {
             if (!activePeerNexconnId) {
                 return;
             }
             const currentlyBlocked = blockedNexconnIds.has(activePeerNexconnId);
-            if (!currentlyBlocked && !window.confirm("Block this user from messaging you?")) {
-                return;
+            if (!currentlyBlocked) {
+                const confirmed = await window.IskoFindsDialog.confirm({
+                    title: "Block User",
+                    message: "Block this user?",
+                    detail: "You and this user will no longer see each other's listings, comments, forum posts, or chat messages. You can unblock them anytime from Blocked Users.",
+                    confirmText: "Block User",
+                    variant: "danger",
+                    icon: "bi-slash-circle-fill"
+                });
+                if (!confirmed) {
+                    return;
+                }
             }
             blockToggleBtn.disabled = true;
             try {

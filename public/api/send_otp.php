@@ -56,8 +56,8 @@ appdb_stmt_close($userCheckStmt);
 $cooldownStmt = appdb_prepare(
     $conn,
     "SELECT created_at
-     FROM email_otps
-     WHERE email = ?
+     FROM auth_otps
+     WHERE email = ? AND purpose = 'register'
      ORDER BY otp_id DESC
      LIMIT 1"
 );
@@ -92,7 +92,7 @@ $otpHash = password_hash($otp, PASSWORD_DEFAULT);
 $expiresAt = gmdate("Y-m-d H:i:s", time() + 600);
 
 /* Remove previous OTPs for this email before storing the new one. */
-$deleteStmt = appdb_prepare($conn, "DELETE FROM email_otps WHERE email = ?");
+$deleteStmt = appdb_prepare($conn, "DELETE FROM auth_otps WHERE email = ? AND purpose = 'register'");
 if ($deleteStmt) {
     appdb_stmt_bind_param($deleteStmt, "s", $email);
     appdb_stmt_execute($deleteStmt);
@@ -101,8 +101,8 @@ if ($deleteStmt) {
 
 $insertStmt = appdb_prepare(
     $conn,
-    "INSERT INTO email_otps (email, otp_hash, expires_at)
-     VALUES (?, ?, ?)"
+    "INSERT INTO auth_otps (email, purpose, otp_hash, expires_at)
+     VALUES (?, 'register', ?, ?)"
 );
 if (!$insertStmt) {
     appdb_close($conn);
@@ -120,7 +120,7 @@ appdb_stmt_close($insertStmt);
 
 $sendResult = sendOtpEmailWithResend($email, $otp);
 if (!$sendResult["success"]) {
-    $cleanupStmt = appdb_prepare($conn, "DELETE FROM email_otps WHERE otp_id = ?");
+    $cleanupStmt = appdb_prepare($conn, "DELETE FROM auth_otps WHERE otp_id = ?");
     if ($cleanupStmt) {
         appdb_stmt_bind_param($cleanupStmt, "i", $insertedOtpId);
         appdb_stmt_execute($cleanupStmt);

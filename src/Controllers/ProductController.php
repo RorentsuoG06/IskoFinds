@@ -10,10 +10,17 @@ class ProductController extends Controller
 {
     public function index(): void
     {
-        $this->view("pages/products", [
-            "pageTitle" => "Products | IskoFinds",
-            "currentPage" => "products",
+        $this->view("pages/listings", [
+            "pageTitle" => "Listings | IskoFinds",
+            "currentPage" => "listings",
         ]);
+    }
+
+    public function redirectLegacyProducts(): void
+    {
+        $query = trim((string) ($_SERVER["QUERY_STRING"] ?? ""));
+        $target = $query !== "" ? "listings.php?" . $query : "listings.php";
+        $this->redirect($target);
     }
 
     public function myListings(): void

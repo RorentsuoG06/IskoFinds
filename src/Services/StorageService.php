@@ -229,7 +229,7 @@ function storageDeleteImage(string $imageUrlOrPath): void
         }
     }
 
-    if (preg_match('#^uploads/(products|avatars)/([a-zA-Z0-9._-]+)$#', $normalized, $matches) === 1) {
+    if (preg_match('#^uploads/(products|avatars|comments)/([a-zA-Z0-9._-]+)$#', $normalized, $matches) === 1) {
         $filePath = dirname(__DIR__, 2) . "/public/uploads/" . $matches[1] . "/" . $matches[2];
         if (is_file($filePath)) {
             @unlink($filePath);

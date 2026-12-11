@@ -3,6 +3,7 @@ require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/NexconnService.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/ChatSafetyService.php";
 require_once __DIR__ . "/../../src/Services/StorageService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
@@ -32,6 +33,84 @@ function productsBindQueryParams(AppDatabaseStatement $statement, string $types,
 function removeUploadedProductImage(string $imagePath): void
 {
     storageDeleteImage($imagePath);
+}
+
+function cleanupUploadedProductUrls(array $urls): void
+{
+    foreach ($urls as $url) {
+        if (is_string($url) && $url !== "") {
+            storageDeleteImage($url);
+        }
+    }
+}
+
+function fetchSellerApprovalStatusCounts(AppDatabaseConnection $conn, int $sellerUserId): array
+{
+    $counts = [
+        "all" => 0,
+        "pending" => 0,
+        "approved" => 0,
+        "rejected" => 0,
+    ];
+
+    $stmt = appdb_prepare(
+        $conn,
+        "SELECT approval_status, COUNT(*) AS cnt
+         FROM marketplace_listings
+         WHERE seller_user_id = ?
+         GROUP BY approval_status"
+    );
+    if (!$stmt) {
+        return $counts;
+    }
+
+    appdb_stmt_bind_param($stmt, "i", $sellerUserId);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        return $counts;
+    }
+
+    $result = appdb_stmt_get_result($stmt);
+    if ($result) {
+        while ($row = appdb_fetch_assoc($result)) {
+            $statusKey = (string) ($row["approval_status"] ?? "");
+            $cnt = (int) ($row["cnt"] ?? 0);
+            if (isset($counts[$statusKey])) {
+                $counts[$statusKey] = $cnt;
+            }
+            $counts["all"] += $cnt;
+        }
+        appdb_free_result($result);
+    }
+    appdb_stmt_close($stmt);
+    return $counts;
+}
+
+function resolveListingLookupId(AppDatabaseConnection $conn, string $table, string $idColumn, string $name): ?int
+{
+    $allowed = [
+        "listing_categories" => "category_id",
+        "listing_conditions" => "condition_id",
+        "transaction_types" => "transaction_type_id",
+    ];
+    if (!isset($allowed[$table]) || $allowed[$table] !== $idColumn) {
+        return null;
+    }
+
+    $stmt = appdb_prepare($conn, "SELECT {$idColumn} FROM {$table} WHERE name = ? LIMIT 1");
+    if (!$stmt) {
+        return null;
+    }
+    appdb_stmt_bind_param($stmt, "s", $name);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        return null;
+    }
+    $id = 0;
+    appdb_stmt_bind_result($stmt, $id);
+    $found = appdb_stmt_fetch($stmt);
+    appdb_stmt_close($stmt);
+    return $found ? (int) $id : null;
 }
 
 function productsTransactionSchemaReady(AppDatabaseConnection $conn): ?bool
@@ -200,6 +279,66 @@ function fetchSellerRatingsMap(AppDatabaseConnection $conn, array $sellerIds): a
     return $map;
 }
 
+function fetchActiveTransactionsMap(AppDatabaseConnection $conn, array $listingIds, int $viewerId = 0): array
+{
+    if ($listingIds === []) {
+        return [];
+    }
+
+    $listingIds = array_values(array_unique(array_map("intval", $listingIds)));
+    $placeholders = implode(",", array_fill(0, count($listingIds), "?"));
+    $types = str_repeat("i", count($listingIds));
+    $stmt = appdb_prepare(
+        $conn,
+        "SELECT transaction_id, listing_id, status, buyer_user_id
+         FROM marketplace_transactions
+         WHERE listing_id IN ($placeholders)
+           AND status IN ('pending', 'accepted')
+         ORDER BY CASE WHEN status = 'accepted' THEN 0 ELSE 1 END, transaction_id ASC"
+    );
+    if (!$stmt) {
+        return [];
+    }
+
+    productsBindQueryParams($stmt, $types, $listingIds);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        return [];
+    }
+
+    $result = appdb_stmt_get_result($stmt);
+    $map = [];
+    if ($result) {
+        while ($row = appdb_fetch_assoc($result)) {
+            $lid = (int) $row["listing_id"];
+            $txStatus = (string) $row["status"];
+            $txBuyerId = $row["buyer_user_id"] !== null ? (int) $row["buyer_user_id"] : 0;
+            if (!isset($map[$lid])) {
+                $map[$lid] = [
+                    "primaryStatus" => $txStatus,
+                    "activeCount" => 0,
+                    "viewerHasActive" => false,
+                    "viewerStatus" => null,
+                    "viewerIsQueued" => false,
+                ];
+            }
+            $positionIndex = $map[$lid]["activeCount"];
+            $map[$lid]["activeCount"]++;
+            if ($txStatus === "accepted") {
+                $map[$lid]["primaryStatus"] = "accepted";
+            }
+            if ($viewerId > 0 && $txBuyerId === $viewerId && !$map[$lid]["viewerHasActive"]) {
+                $map[$lid]["viewerHasActive"] = true;
+                $map[$lid]["viewerStatus"] = $txStatus;
+                $map[$lid]["viewerIsQueued"] = ($txStatus === "pending" && $positionIndex > 0);
+            }
+        }
+        appdb_free_result($result);
+    }
+    appdb_stmt_close($stmt);
+    return $map;
+}
+
 ensureSessionStarted();
 restoreRememberedSession();
 ensureMarketplaceFeatureSchema($conn);
@@ -227,15 +366,31 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $search = trim((string) ($_GET["q"] ?? ""));
     $category = trim((string) ($_GET["category"] ?? "all"));
     $transactionType = trim((string) ($_GET["transaction_type"] ?? "all"));
+    $condition = trim((string) ($_GET["condition"] ?? "all"));
+    $sellerIdRaw = $_GET["seller_id"] ?? null;
+    $sellerIdFilter = null;
+    if ($sellerIdRaw !== null && $sellerIdRaw !== "") {
+        $parsedSellerId = filter_var($sellerIdRaw, FILTER_VALIDATE_INT);
+        if ($parsedSellerId === false || $parsedSellerId < 1) {
+            appdb_close($conn);
+            productsJsonResponse(422, ["success" => false, "message" => "Invalid seller filter."]);
+        }
+        $sellerIdFilter = (int) $parsedSellerId;
+    }
+    $approvalStatusFilter = trim((string) ($_GET["approval_status"] ?? "all"));
     $sort = (string) ($_GET["sort"] ?? "default");
     $page = filter_var($_GET["page"] ?? 1, FILTER_VALIDATE_INT);
     $perPage = filter_var($_GET["per_page"] ?? 12, FILTER_VALIDATE_INT);
     $categories = ["Books", "Uniforms", "Electronics", "School Supplies", "Others"];
     $transactionTypes = ["Selling", "Trading", "Renting", "Borrowing"];
+    $conditions = ["New", "Like New", "Good", "Fair"];
+    $approvalStatuses = ["all", "pending", "approved", "rejected"];
     $sortOptions = [
         "default" => "l.created_at DESC, l.listing_id DESC",
         "low" => "l.price ASC, l.listing_id DESC",
         "high" => "l.price DESC, l.listing_id DESC",
+        "condition_best" => "CASE cond.name WHEN 'New' THEN 1 WHEN 'Like New' THEN 2 WHEN 'Good' THEN 3 WHEN 'Fair' THEN 4 ELSE 5 END ASC, l.created_at DESC, l.listing_id DESC",
+        "condition_fair" => "CASE cond.name WHEN 'Fair' THEN 1 WHEN 'Good' THEN 2 WHEN 'Like New' THEN 3 WHEN 'New' THEN 4 ELSE 5 END ASC, l.created_at DESC, l.listing_id DESC",
         "name" => "l.name ASC, l.listing_id DESC"
     ];
 
@@ -244,6 +399,8 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         preg_match('//u', $search) !== 1 ||
         ($category !== "" && $category !== "all" && !in_array($category, $categories, true)) ||
         ($transactionType !== "" && $transactionType !== "all" && !in_array($transactionType, $transactionTypes, true)) ||
+        ($condition !== "" && $condition !== "all" && !in_array($condition, $conditions, true)) ||
+        !in_array($approvalStatusFilter, $approvalStatuses, true) ||
         !isset($sortOptions[$sort]) ||
         $page === false ||
         $page < 1 ||
@@ -258,33 +415,50 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $filters = [];
     $filterParams = [];
     $filterTypes = "";
+    if (!$mineOnly) {
+        $filters[] = "l.approval_status = 'approved'";
+        if ($viewerId > 0) {
+            $filters[] = sqlNotBlockedBetween("l.seller_user_id");
+            array_push($filterParams, $viewerId, $viewerId);
+            $filterTypes .= "ii";
+        }
+    }
     if (!$mineOnly && $transactionsEnabled) {
         $filters[] = "NOT EXISTS (
             SELECT 1
             FROM marketplace_transactions AS transaction_record
             WHERE transaction_record.listing_id = l.listing_id
-              AND (
-                  transaction_record.status IN ('pending', 'accepted')
-                  OR (
-                      transaction_record.status = 'completed'
-                      AND transaction_record.transaction_type IN ('Selling', 'Trading')
-                  )
-              )
+              AND transaction_record.status = 'completed'
+              AND transaction_record.transaction_type IN ('Selling', 'Trading')
         )";
     }
     if ($mineOnly) {
         $filters[] = "l.seller_user_id = ?";
         $filterParams[] = $viewerId;
         $filterTypes .= "i";
+        if ($approvalStatusFilter !== "all") {
+            $filters[] = "l.approval_status = ?";
+            $filterParams[] = $approvalStatusFilter;
+            $filterTypes .= "s";
+        }
+    } elseif ($sellerIdFilter !== null) {
+        $filters[] = "l.seller_user_id = ?";
+        $filterParams[] = $sellerIdFilter;
+        $filterTypes .= "i";
     }
     if ($category !== "" && $category !== "all") {
-        $filters[] = "l.category = ?";
+        $filters[] = "c.name = ?";
         $filterParams[] = $category;
         $filterTypes .= "s";
     }
     if ($transactionType !== "" && $transactionType !== "all") {
-        $filters[] = "l.transaction_type = ?";
+        $filters[] = "tt.name = ?";
         $filterParams[] = $transactionType;
+        $filterTypes .= "s";
+    }
+    if ($condition !== "" && $condition !== "all") {
+        $filters[] = "cond.name = ?";
+        $filterParams[] = $condition;
         $filterTypes .= "s";
     }
     if ($search !== "") {
@@ -296,7 +470,10 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 
     $whereSql = $filters === [] ? "" : " WHERE " . implode(" AND ", $filters);
     $fromSql = " FROM marketplace_listings l
-                 INNER JOIN users u ON u.user_id = l.seller_user_id";
+                 INNER JOIN users u ON u.user_id = l.seller_user_id
+                 INNER JOIN listing_categories c ON c.category_id = l.category_id
+                 INNER JOIN listing_conditions cond ON cond.condition_id = l.condition_id
+                 INNER JOIN transaction_types tt ON tt.transaction_type_id = l.transaction_type_id";
     $countStmt = appdb_prepare($conn, "SELECT COUNT(*)" . $fromSql . $whereSql);
     if (!$countStmt || !productsBindQueryParams($countStmt, $filterTypes, $filterParams)) {
         error_log("Unable to prepare marketplace listing count.");
@@ -325,9 +502,12 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $queryParams = array_merge($filterParams, [$perPage, $offset]);
     $queryTypes = $filterTypes . "ii";
     $query = "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
-                     l.transaction_type AS transaction_type, l.category,
-                     l.item_condition, l.description,
-                     l.image_path AS image, u.full_name AS seller,
+                     tt.name AS transaction_type, c.name AS category,
+                     cond.name AS item_condition, l.description,
+                     l.approval_status, l.approval_note, l.reviewed_at,
+                     u.full_name AS seller,
+                     u.username AS seller_username,
+                     u.avatar_path AS seller_avatar,
                      u.nexconn_user_id AS seller_nexconn_id"
         . $fromSql . $whereSql .
         " ORDER BY " . $sortOptions[$sort] . " LIMIT ? OFFSET ?";
@@ -368,16 +548,19 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 
     $imagesMap = fetchListingImagesMap($conn, $listingIds);
     $ratingsMap = fetchSellerRatingsMap($conn, $sellerIds);
+    $activeTxMap = $transactionsEnabled ? fetchActiveTransactionsMap($conn, $listingIds, $viewerId) : [];
 
     $listings = [];
     foreach ($rawListings as $listing) {
         $lid = (int) $listing["listing_id"];
         $sid = (int) $listing["seller_user_id"];
         $gallery = $imagesMap[$lid] ?? [];
-        if ($gallery === [] && !empty($listing["image"])) {
-            $gallery = [(string) $listing["image"]];
+        if ($gallery === []) {
+            $gallery = ["images/no-image.jpg"];
         }
+        $listing["image"] = $gallery[0];
         $ratingInfo = $ratingsMap[$sid] ?? ["avg" => null, "count" => 0];
+        $activeTx = $activeTxMap[$lid] ?? null;
 
         $txType = $listing["transaction_type"] ?? $listing["transactionType"] ?? $listing["transactiontype"] ?? "Selling";
         $sellerNexconnId = $listing["seller_nexconn_id"] ?? $listing["sellerUserId"] ?? $listing["selleruserid"] ?? null;
@@ -385,6 +568,8 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $listing["id"] = "market-" . $lid;
         $listing["listingId"] = $lid;
         $listing["sellerId"] = $sid;
+        $listing["sellerUsername"] = (string) ($listing["seller_username"] ?? "");
+        $listing["sellerAvatar"] = !empty($listing["seller_avatar"]) ? (string) $listing["seller_avatar"] : "";
         $listing["price"] = (float) $listing["price"];
         $listing["condition"] = (string) $listing["item_condition"];
         $listing["transactionType"] = (string) ($txType ?: "Selling");
@@ -398,21 +583,39 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             is_string($sellerNexconnId) &&
             preg_match('/^[a-f0-9]{32}$/', $sellerNexconnId) === 1;
         $listing["transactionsEnabled"] = $transactionsEnabled;
+        $listing["isInProcess"] = $activeTx !== null;
+        $listing["activeTransactionStatus"] = $activeTx !== null
+            ? ($activeTx["viewerStatus"] ?? $activeTx["primaryStatus"])
+            : null;
+        $listing["activeTransactionCount"] = $activeTx !== null ? (int) $activeTx["activeCount"] : 0;
+        $listing["viewerHasActiveTransaction"] = $activeTx !== null && $activeTx["viewerHasActive"];
+        $listing["viewerTransactionQueued"] = $activeTx !== null && $activeTx["viewerIsQueued"];
+        $listing["approvalStatus"] = (string) ($listing["approval_status"] ?? "approved");
+        $listing["approvalNote"] = isset($listing["approval_note"]) && $listing["approval_note"] !== null && trim((string) $listing["approval_note"]) !== ""
+            ? (string) $listing["approval_note"]
+            : null;
+        $listing["reviewedAt"] = !empty($listing["reviewed_at"])
+            ? formatUtcTimestamp((string) $listing["reviewed_at"], "M j, Y · g:i A")
+            : null;
         unset(
             $listing["listing_id"],
             $listing["seller_user_id"],
+            $listing["seller_username"],
+            $listing["seller_avatar"],
             $listing["item_condition"],
             $listing["transaction_type"],
             $listing["seller_nexconn_id"],
             $listing["transactiontype"],
-            $listing["selleruserid"]
+            $listing["selleruserid"],
+            $listing["approval_status"],
+            $listing["approval_note"],
+            $listing["reviewed_at"]
         );
         $listing["isServerListing"] = true;
         $listings[] = $listing;
     }
 
-    appdb_close($conn);
-    productsJsonResponse(200, [
+    $responsePayload = [
         "success" => true,
         "transactionsEnabled" => $transactionsEnabled,
         "products" => $listings,
@@ -422,7 +625,13 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             "total" => $total,
             "totalPages" => $totalPages
         ]
-    ]);
+    ];
+    if ($mineOnly) {
+        $responsePayload["statusCounts"] = fetchSellerApprovalStatusCounts($conn, $viewerId);
+    }
+
+    appdb_close($conn);
+    productsJsonResponse(200, $responsePayload);
 }
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
@@ -456,7 +665,7 @@ if ($action === "delete") {
     $sellerUserId = (int) $_SESSION["user_id"];
     $imageStmt = appdb_prepare(
         $conn,
-        "SELECT image_path
+        "SELECT listing_id
          FROM marketplace_listings
          WHERE listing_id = ? AND seller_user_id = ?
          LIMIT 1"
@@ -474,8 +683,8 @@ if ($action === "delete") {
         productsJsonResponse(500, ["success" => false, "message" => "Unable to remove the listing."]);
     }
 
-    $imagePath = "";
-    appdb_stmt_bind_result($imageStmt, $imagePath);
+    $foundListingId = 0;
+    appdb_stmt_bind_result($imageStmt, $foundListingId);
     $listingFound = appdb_stmt_fetch($imageStmt);
     appdb_stmt_close($imageStmt);
     if (!$listingFound) {
@@ -484,7 +693,7 @@ if ($action === "delete") {
     }
 
     $galleryMap = fetchListingImagesMap($conn, [$listingId]);
-    $allImagesToDelete = array_unique(array_merge([(string) $imagePath], $galleryMap[$listingId] ?? []));
+    $allImagesToDelete = array_unique($galleryMap[$listingId] ?? []);
 
     $deleteStmt = appdb_prepare(
         $conn,
@@ -569,6 +778,8 @@ $imageExtensions = [
 $listingId = null;
 $currentImagePath = "";
 $previousGalleryPaths = [];
+$existingApprovalStatus = "approved";
+$resubmittedForApproval = false;
 if ($action === "update") {
     $listingId = filter_var($_POST["listing_id"] ?? null, FILTER_VALIDATE_INT);
     if ($listingId === false || $listingId < 1) {
@@ -579,7 +790,7 @@ if ($action === "update") {
     $sellerUserId = (int) $_SESSION["user_id"];
     $existingStmt = appdb_prepare(
         $conn,
-        "SELECT image_path
+        "SELECT listing_id, approval_status
          FROM marketplace_listings
          WHERE listing_id = ? AND seller_user_id = ?
          LIMIT 1"
@@ -596,16 +807,20 @@ if ($action === "update") {
         appdb_close($conn);
         productsJsonResponse(500, ["success" => false, "message" => "Unable to update the listing."]);
     }
-    appdb_stmt_bind_result($existingStmt, $currentImagePath);
+    $foundId = 0;
+    $foundApprovalStatus = "approved";
+    appdb_stmt_bind_result($existingStmt, $foundId, $foundApprovalStatus);
     $listingFound = appdb_stmt_fetch($existingStmt);
     appdb_stmt_close($existingStmt);
     if (!$listingFound) {
         appdb_close($conn);
         productsJsonResponse(404, ["success" => false, "message" => "Listing not found."]);
     }
-    $currentImagePath = (string) $currentImagePath;
+    $existingApprovalStatus = (string) ($foundApprovalStatus ?: "approved");
+    $resubmittedForApproval = $existingApprovalStatus === "rejected";
     $galleryMap = fetchListingImagesMap($conn, [$listingId]);
-    $previousGalleryPaths = array_unique(array_merge([$currentImagePath], $galleryMap[$listingId] ?? []));
+    $previousGalleryPaths = array_values(array_unique($galleryMap[$listingId] ?? []));
+    $currentImagePath = $previousGalleryPaths[0] ?? "images/no-image.jpg";
 }
 
 $sellerUserId = (int) $_SESSION["user_id"];
@@ -617,38 +832,88 @@ if ($action === "create" && $sellerNexconnId === null) {
 
 $uploadedFiles = collectUploadedProductImages();
 $hasImages = $uploadedFiles !== [];
-if ($action === "create" && !$hasImages) {
-    appdb_close($conn);
-    productsJsonResponse(422, ["success" => false, "message" => "Please upload at least 1 product photo."]);
-}
-if (count($uploadedFiles) > 5) {
-    appdb_close($conn);
-    productsJsonResponse(422, ["success" => false, "message" => "You can upload up to 5 photos per listing."]);
+$photoManifestRaw = $action === "update" ? trim((string) ($_POST["photo_manifest"] ?? "")) : "";
+$usePhotoManifest = $action === "update" && $photoManifestRaw !== "";
+$parsedManifest = [];
+
+if ($usePhotoManifest) {
+    $decodedManifest = json_decode($photoManifestRaw, true);
+    if (!is_array($decodedManifest)) {
+        appdb_close($conn);
+        productsJsonResponse(422, ["success" => false, "message" => "Invalid photo list submitted."]);
+    }
+    if (count($decodedManifest) < 1) {
+        appdb_close($conn);
+        productsJsonResponse(422, ["success" => false, "message" => "Please keep or upload at least 1 product photo."]);
+    }
+    if (count($decodedManifest) > 5) {
+        appdb_close($conn);
+        productsJsonResponse(422, ["success" => false, "message" => "You can have up to 5 photos per listing."]);
+    }
+
+    $seenExisting = [];
+    $seenNewIndexes = [];
+    foreach ($decodedManifest as $entry) {
+        if (!is_array($entry)) {
+            appdb_close($conn);
+            productsJsonResponse(422, ["success" => false, "message" => "Invalid photo list entry."]);
+        }
+        $type = (string) ($entry["type"] ?? "");
+        if ($type === "existing") {
+            $path = (string) ($entry["path"] ?? "");
+            if ($path === "" || !in_array($path, $previousGalleryPaths, true) || isset($seenExisting[$path])) {
+                appdb_close($conn);
+                productsJsonResponse(422, ["success" => false, "message" => "One of the selected existing photos is no longer valid."]);
+            }
+            $seenExisting[$path] = true;
+            $parsedManifest[] = ["type" => "existing", "path" => $path];
+        } elseif ($type === "new") {
+            $idx = filter_var($entry["index"] ?? null, FILTER_VALIDATE_INT);
+            if ($idx === false || $idx < 0 || !isset($uploadedFiles[$idx]) || isset($seenNewIndexes[$idx])) {
+                appdb_close($conn);
+                productsJsonResponse(422, ["success" => false, "message" => "One of the uploaded photos could not be matched."]);
+            }
+            $seenNewIndexes[$idx] = true;
+            $parsedManifest[] = ["type" => "new", "index" => (int) $idx];
+        } else {
+            appdb_close($conn);
+            productsJsonResponse(422, ["success" => false, "message" => "Invalid photo list entry."]);
+        }
+    }
+
+    if (count($seenNewIndexes) !== count($uploadedFiles)) {
+        appdb_close($conn);
+        productsJsonResponse(422, ["success" => false, "message" => "Uploaded photos did not match the photo selection."]);
+    }
+} else {
+    if ($action === "create" && !$hasImages) {
+        appdb_close($conn);
+        productsJsonResponse(422, ["success" => false, "message" => "Please upload at least 1 product photo."]);
+    }
+    if (count($uploadedFiles) > 5) {
+        appdb_close($conn);
+        productsJsonResponse(422, ["success" => false, "message" => "You can upload up to 5 photos per listing."]);
+    }
 }
 
-$uploadedDiskPaths = [];
 $uploadedUrls = [];
 if ($hasImages) {
     $finfo = new finfo(FILEINFO_MIME_TYPE);
-    foreach ($uploadedFiles as $file) {
+    foreach ($uploadedFiles as $fileIdx => $file) {
         if (
             $file["error"] !== UPLOAD_ERR_OK ||
             !is_uploaded_file($file["tmp_name"]) ||
             $file["size"] < 1 ||
             $file["size"] > 2 * 1024 * 1024
         ) {
-            foreach ($uploadedUrls as $prevUrl) {
-                storageDeleteImage($prevUrl);
-            }
+            cleanupUploadedProductUrls($uploadedUrls);
             appdb_close($conn);
             productsJsonResponse(422, ["success" => false, "message" => "Each image must be smaller than 2MB."]);
         }
 
         $mimeType = $finfo->file($file["tmp_name"]);
         if (!isset($imageExtensions[$mimeType])) {
-            foreach ($uploadedUrls as $prevUrl) {
-                storageDeleteImage($prevUrl);
-            }
+            cleanupUploadedProductUrls($uploadedUrls);
             appdb_close($conn);
             productsJsonResponse(422, ["success" => false, "message" => "Use JPG, PNG, or WEBP images only."]);
         }
@@ -662,9 +927,7 @@ if ($hasImages) {
             1200
         );
         if ($saved === null) {
-            foreach ($uploadedUrls as $prevUrl) {
-                storageDeleteImage($prevUrl);
-            }
+            cleanupUploadedProductUrls($uploadedUrls);
             appdb_close($conn);
             $storageErr = storageLastError();
             error_log("Unable to save an uploaded marketplace product image: " . $storageErr);
@@ -675,50 +938,77 @@ if ($hasImages) {
                     : "Unable to save the product images."
             ]);
         }
-        if ($saved["diskPath"] !== null) {
-            $uploadedDiskPaths[] = $saved["diskPath"];
-        }
-        $uploadedUrls[] = $saved["url"];
+        $uploadedUrls[$fileIdx] = $saved["url"];
     }
 }
 
-$imageUrl = $hasImages ? $uploadedUrls[0] : $currentImagePath;
+$shouldReplaceGallery = $usePhotoManifest || $hasImages;
+$finalGalleryPaths = [];
+if ($usePhotoManifest) {
+    foreach ($parsedManifest as $entry) {
+        if ($entry["type"] === "existing") {
+            $finalGalleryPaths[] = $entry["path"];
+        } else {
+            $finalGalleryPaths[] = $uploadedUrls[$entry["index"]];
+        }
+    }
+} elseif ($hasImages) {
+    $finalGalleryPaths = array_values($uploadedUrls);
+}
+
+$imageUrl = $finalGalleryPaths !== [] ? $finalGalleryPaths[0] : $currentImagePath;
 $price = round($numericPrice, 2);
 
 if (!appdb_begin_transaction($conn)) {
-    foreach ($uploadedDiskPaths as $diskPath) {
-        if (is_file($diskPath)) {
-            unlink($diskPath);
-        }
-    }
+    cleanupUploadedProductUrls($uploadedUrls);
     error_log("Unable to begin marketplace listing save transaction.");
     appdb_close($conn);
     productsJsonResponse(500, ["success" => false, "message" => "Unable to save the listing."]);
 }
 
+$categoryId = resolveListingLookupId($conn, "listing_categories", "category_id", $category);
+$conditionId = resolveListingLookupId($conn, "listing_conditions", "condition_id", $condition);
+$transactionTypeId = resolveListingLookupId($conn, "transaction_types", "transaction_type_id", $transactionType);
+if ($categoryId === null || $conditionId === null || $transactionTypeId === null) {
+    appdb_rollback($conn);
+    cleanupUploadedProductUrls($uploadedUrls);
+    appdb_close($conn);
+    productsJsonResponse(422, ["success" => false, "message" => "Invalid category, condition, or transaction option."]);
+}
+
+$resultingApprovalStatus = $action === "create"
+    ? "pending"
+    : ($resubmittedForApproval ? "pending" : $existingApprovalStatus);
+
 if ($action === "update") {
-    $stmt = appdb_prepare(
-        $conn,
-        "UPDATE marketplace_listings
-         SET name = ?, price = ?, transaction_type = ?, category = ?, item_condition = ?, description = ?, image_path = ?
-         WHERE listing_id = ? AND seller_user_id = ?"
-    );
+    if ($resubmittedForApproval) {
+        $stmt = appdb_prepare(
+            $conn,
+            "UPDATE marketplace_listings
+             SET name = ?, price = ?, transaction_type_id = ?, category_id = ?, condition_id = ?, description = ?,
+                 approval_status = 'pending', approval_note = NULL, reviewed_by_user_id = NULL, reviewed_at = NULL
+             WHERE listing_id = ? AND seller_user_id = ?"
+        );
+    } else {
+        $stmt = appdb_prepare(
+            $conn,
+            "UPDATE marketplace_listings
+             SET name = ?, price = ?, transaction_type_id = ?, category_id = ?, condition_id = ?, description = ?
+             WHERE listing_id = ? AND seller_user_id = ?"
+        );
+    }
 } else {
     $stmt = appdb_prepare(
         $conn,
         "INSERT INTO marketplace_listings
-            (seller_user_id, name, price, transaction_type, category, item_condition, description, image_path)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            (seller_user_id, name, price, transaction_type_id, category_id, condition_id, description, approval_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')"
     );
 }
 
 if (!$stmt) {
     appdb_rollback($conn);
-    foreach ($uploadedDiskPaths as $diskPath) {
-        if (is_file($diskPath)) {
-            unlink($diskPath);
-        }
-    }
+    cleanupUploadedProductUrls($uploadedUrls);
     appdb_close($conn);
     error_log("Unable to prepare marketplace listing save.");
     productsJsonResponse(500, ["success" => false, "message" => "Unable to save the listing."]);
@@ -727,29 +1017,27 @@ if (!$stmt) {
 if ($action === "update") {
     appdb_stmt_bind_param(
         $stmt,
-        "sdsssssii",
+        "sdiiisii",
         $name,
         $price,
-        $transactionType,
-        $category,
-        $condition,
+        $transactionTypeId,
+        $categoryId,
+        $conditionId,
         $description,
-        $imageUrl,
         $listingId,
         $sellerUserId
     );
 } else {
     appdb_stmt_bind_param(
         $stmt,
-        "isdsssss",
+        "isdiiis",
         $sellerUserId,
         $name,
         $price,
-        $transactionType,
-        $category,
-        $condition,
-        $description,
-        $imageUrl
+        $transactionTypeId,
+        $categoryId,
+        $conditionId,
+        $description
     );
 }
 
@@ -757,11 +1045,7 @@ if (!appdb_stmt_execute($stmt)) {
     error_log("Unable to save marketplace listing: " . appdb_stmt_error($stmt));
     appdb_stmt_close($stmt);
     appdb_rollback($conn);
-    foreach ($uploadedDiskPaths as $diskPath) {
-        if (is_file($diskPath)) {
-            unlink($diskPath);
-        }
-    }
+    cleanupUploadedProductUrls($uploadedUrls);
     appdb_close($conn);
     productsJsonResponse(500, ["success" => false, "message" => "Unable to save the listing."]);
 }
@@ -771,16 +1055,12 @@ if ($action === "create") {
 }
 appdb_stmt_close($stmt);
 
-if ($hasImages && $listingId > 0) {
+if ($shouldReplaceGallery && $listingId > 0) {
     if ($action === "update") {
         $clearStmt = appdb_prepare($conn, "DELETE FROM marketplace_listing_images WHERE listing_id = ?");
         if (!$clearStmt) {
             appdb_rollback($conn);
-            foreach ($uploadedDiskPaths as $diskPath) {
-                if (is_file($diskPath)) {
-                    unlink($diskPath);
-                }
-            }
+            cleanupUploadedProductUrls($uploadedUrls);
             error_log("Unable to prepare marketplace listing image replacement.");
             appdb_close($conn);
             productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
@@ -790,11 +1070,7 @@ if ($hasImages && $listingId > 0) {
             error_log("Unable to replace marketplace listing images: " . appdb_stmt_error($clearStmt));
             appdb_stmt_close($clearStmt);
             appdb_rollback($conn);
-            foreach ($uploadedDiskPaths as $diskPath) {
-                if (is_file($diskPath)) {
-                    unlink($diskPath);
-                }
-            }
+            cleanupUploadedProductUrls($uploadedUrls);
             appdb_close($conn);
             productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
         }
@@ -807,17 +1083,13 @@ if ($hasImages && $listingId > 0) {
     );
     if (!$imgStmt) {
         appdb_rollback($conn);
-        foreach ($uploadedDiskPaths as $diskPath) {
-            if (is_file($diskPath)) {
-                unlink($diskPath);
-            }
-        }
+        cleanupUploadedProductUrls($uploadedUrls);
         error_log("Unable to prepare marketplace listing image records.");
         appdb_close($conn);
         productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
     }
     $imagesSaved = true;
-    foreach ($uploadedUrls as $order => $url) {
+    foreach ($finalGalleryPaths as $order => $url) {
         appdb_stmt_bind_param($imgStmt, "isi", $listingId, $url, $order);
         if (!appdb_stmt_execute($imgStmt)) {
             error_log("Unable to save a marketplace listing image: " . appdb_stmt_error($imgStmt));
@@ -828,11 +1100,7 @@ if ($hasImages && $listingId > 0) {
     appdb_stmt_close($imgStmt);
     if (!$imagesSaved) {
         appdb_rollback($conn);
-        foreach ($uploadedDiskPaths as $diskPath) {
-            if (is_file($diskPath)) {
-                unlink($diskPath);
-            }
-        }
+        cleanupUploadedProductUrls($uploadedUrls);
         appdb_close($conn);
         productsJsonResponse(500, ["success" => false, "message" => "Unable to save the product images."]);
     }
@@ -840,11 +1108,7 @@ if ($hasImages && $listingId > 0) {
 
 if (!appdb_commit($conn)) {
     appdb_rollback($conn);
-    foreach ($uploadedDiskPaths as $diskPath) {
-        if (is_file($diskPath)) {
-            unlink($diskPath);
-        }
-    }
+    cleanupUploadedProductUrls($uploadedUrls);
     error_log("Unable to commit marketplace listing changes.");
     appdb_close($conn);
     productsJsonResponse(500, ["success" => false, "message" => "Unable to save the listing."]);
@@ -855,19 +1119,29 @@ $ratingInfo = $ratingsMap[$sellerUserId] ?? ["avg" => null, "count" => 0];
 appdb_close($conn);
 
 if ($action === "update") {
-    if ($hasImages) {
-        foreach ($previousGalleryPaths as $oldPath) {
+    if ($shouldReplaceGallery) {
+        $removedOldPaths = array_diff($previousGalleryPaths, $finalGalleryPaths);
+        foreach ($removedOldPaths as $oldPath) {
             removeUploadedProductImage($oldPath);
         }
     }
+    $updateMessage = $resubmittedForApproval
+        ? "Listing updated and resubmitted for admin approval."
+        : ($resultingApprovalStatus === "pending"
+            ? "Listing updated. It is still pending admin approval."
+            : "Listing updated.");
     productsJsonResponse(200, [
         "success" => true,
-        "listingId" => (int) $listingId
+        "listingId" => (int) $listingId,
+        "approvalStatus" => $resultingApprovalStatus,
+        "resubmitted" => $resubmittedForApproval,
+        "message" => $updateMessage
     ]);
 }
 
 productsJsonResponse(201, [
     "success" => true,
+    "message" => "Your listing has been submitted and is pending admin approval before appearing in the marketplace.",
     "product" => [
         "id" => "market-" . $listingId,
         "listingId" => $listingId,
@@ -879,11 +1153,17 @@ productsJsonResponse(201, [
         "condition" => $condition,
         "description" => $description,
         "image" => $imageUrl,
-        "images" => $uploadedUrls,
+        "images" => $finalGalleryPaths,
         "seller" => $_SESSION["full_name"] ?? "IskoFinds Student",
         "sellerUserId" => $sellerNexconnId,
         "sellerRatingAvg" => $ratingInfo["avg"],
         "sellerRatingCount" => $ratingInfo["count"],
+        "approvalStatus" => "pending",
+        "approvalNote" => null,
+        "reviewedAt" => null,
+        "isInProcess" => false,
+        "activeTransactionStatus" => null,
+        "viewerHasActiveTransaction" => false,
         "isOwnListing" => true,
         "canContactSeller" => false,
         "isServerListing" => true

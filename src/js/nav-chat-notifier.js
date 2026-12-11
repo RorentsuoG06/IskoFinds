@@ -1,19 +1,29 @@
 import {
     AreaCode,
+    BaseChannel,
     ChannelHandler,
+    ChannelType,
+    DirectChannel,
     MessageHandler,
-    NCEngine
+    NCEngine,
+    SendTextMessageParams
 } from "@nexconn/chat";
 
 const navbar = document.getElementById("pupMainNavbar");
 const STORAGE_KEY = "pupmarket_unread_chats";
+let currentUnreadCount = 0;
 
-function updateNavChatBadges(count) {
+function updateNavChatBadges(count, { persist = true, animate = false } = {}) {
     const safeCount = Math.max(0, Number.parseInt(String(count ?? 0), 10) || 0);
-    try {
-        window.localStorage.setItem(STORAGE_KEY, String(safeCount));
-    } catch {
-        // Ignore storage errors in private browsing modes.
+    const increased = safeCount > currentUnreadCount;
+    currentUnreadCount = safeCount;
+
+    if (persist) {
+        try {
+            window.localStorage.setItem(STORAGE_KEY, String(safeCount));
+        } catch {
+            // Ignore storage errors in private browsing modes.
+        }
     }
 
     const label = safeCount > 99 ? "99+" : String(safeCount);
@@ -24,14 +34,22 @@ function updateNavChatBadges(count) {
             "aria-label",
             `${safeCount} unread chat message${safeCount === 1 ? "" : "s"}`
         );
+
+        if (animate && increased && safeCount > 0) {
+            badge.classList.remove("nav-chat-badge-pop");
+            void badge.offsetWidth;
+            badge.classList.add("nav-chat-badge-pop");
+        }
     });
 }
 
-function showIncomingChatToast(previewText) {
+function showIncomingChatToast(previewText, titleText = "New unread chat message") {
     const container = document.getElementById("navChatToastContainer");
     if (!container) {
         return;
     }
+
+    container.replaceChildren();
 
     const toast = document.createElement("div");
     toast.className = "pup-chat-toast";
@@ -46,7 +64,7 @@ function showIncomingChatToast(previewText) {
 
     const title = document.createElement("div");
     title.className = "pup-chat-toast-title";
-    title.textContent = "New unread chat message";
+    title.textContent = titleText;
 
     const text = document.createElement("p");
     text.className = "pup-chat-toast-text";
@@ -170,16 +188,128 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
         return session;
     }
 
-    async function refreshUnreadCount() {
+    const TOASTED_COUNT_KEY = "pupmarket_last_toasted_unread";
+
+    function readLastToastedCount() {
         try {
-            const result = await NCEngine.getTotalUnreadCount();
-            if (result && result.isOk) {
-                updateNavChatBadges(result.data);
-            }
+            return Math.max(0, Number.parseInt(window.sessionStorage.getItem(TOASTED_COUNT_KEY) || "0", 10) || 0);
         } catch {
-            // Ignore transient unread fetch errors.
+            return 0;
         }
     }
+
+    function saveLastToastedCount(count) {
+        try {
+            window.sessionStorage.setItem(TOASTED_COUNT_KEY, String(Math.max(0, count)));
+        } catch {
+            // Ignore storage errors.
+        }
+    }
+
+    async function refreshUnreadCount({ animate = false, allowToast = true } = {}) {
+        let count = 0;
+        let resolved = false;
+        let latestPreview = "";
+
+        try {
+            const channelsRes = await BaseChannel.getUnreadChannels([ChannelType.DIRECT]);
+            if (channelsRes && channelsRes.isOk && Array.isArray(channelsRes.data)) {
+                const unreadChannels = channelsRes.data.filter(
+                    (ch) => Number(ch?.unreadCount) > 0
+                );
+                count = unreadChannels.reduce(
+                    (sum, channel) => sum + (Number(channel?.unreadCount) || 0),
+                    0
+                );
+                if (unreadChannels.length > 0) {
+                    latestPreview = extractPreview(unreadChannels[0]?.latestMessage);
+                }
+                resolved = true;
+            }
+        } catch {
+            // Fall back to getTotalUnreadCount below.
+        }
+
+        if (!resolved || count === 0) {
+            try {
+                const result = await BaseChannel.getTotalUnreadCount();
+                if (result && result.isOk && typeof result.data === "number") {
+                    const total = Math.max(0, result.data);
+                    if (!resolved || total > count) {
+                        count = total;
+                        resolved = true;
+                    }
+                }
+            } catch {
+                // Ignore transient unread fetch errors.
+            }
+        }
+
+        if (resolved) {
+            updateNavChatBadges(count, { animate });
+            if (count === 0) {
+                saveLastToastedCount(0);
+            } else if (allowToast && count > readLastToastedCount()) {
+                saveLastToastedCount(count);
+                const title =
+                    count === 1
+                        ? "You have 1 unread message"
+                        : `You have ${count} unread messages`;
+                showIncomingChatToast(
+                    latestPreview || "Open Chats to read and reply to your messages.",
+                    title
+                );
+            }
+        }
+    }
+
+    let isConnected = false;
+    let connectPromise = null;
+
+    function ensureConnected() {
+        if (isConnected) {
+            return Promise.resolve(true);
+        }
+        if (!connectPromise) {
+            connectPromise = startNavNotifier()
+                .then(() => isConnected)
+                .catch(() => {
+                    connectPromise = null;
+                    return false;
+                });
+        }
+        return connectPromise;
+    }
+
+    window.IskoFindsChat = {
+        async sendDirectMessage(targetNexconnUserId, text) {
+            const targetId = String(targetNexconnUserId || "").trim();
+            const body = String(text || "").trim();
+            if (!targetId || !body) {
+                return { ok: false, error: "Missing chat recipient or message." };
+            }
+            try {
+                const connected = await ensureConnected();
+                if (!connected || !isConnected) {
+                    return { ok: false, error: "Unable to connect to Nexconn chat." };
+                }
+                const channel = new DirectChannel(targetId);
+                const result = await channel.sendMessage(new SendTextMessageParams({ text: body }));
+                if (result && result.isOk) {
+                    return { ok: true };
+                }
+                return {
+                    ok: false,
+                    error: `Nexconn returned code ${result?.code ?? "unknown"}.`
+                };
+            } catch (error) {
+                return {
+                    ok: false,
+                    error: error instanceof Error ? error.message : "Unable to deliver chat warning."
+                };
+            }
+        }
+    };
 
     async function startNavNotifier() {
         let fromCache = true;
@@ -212,6 +342,9 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
                 },
                 onChannelUnreadStatusSync() {
                     void refreshUnreadCount();
+                },
+                onChannelStatusSyncCompleted() {
+                    void refreshUnreadCount();
                 }
             })
         );
@@ -220,12 +353,28 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
             "pupmarket-nav-message-unread",
             new MessageHandler({
                 onMessageReceived({ messages }) {
-                    void refreshUnreadCount();
-                    window.setTimeout(() => void refreshUnreadCount(), 350);
-                    if (Array.isArray(messages) && messages.length > 0) {
-                        const latest = messages[messages.length - 1];
-                        showIncomingChatToast(extractPreview(latest));
+                    const list = Array.isArray(messages) ? messages : [];
+                    const incoming = list.filter((msg) => {
+                        const senderId = msg?.senderId ?? msg?.senderUserId ?? "";
+                        return !session.userId || String(senderId) !== String(session.userId);
+                    });
+
+                    if (incoming.length > 0) {
+                        const nextCount = currentUnreadCount + incoming.length;
+                        updateNavChatBadges(nextCount, {
+                            animate: true
+                        });
+                        saveLastToastedCount(nextCount);
+                        const latest = incoming[incoming.length - 1];
+                        const preview = extractPreview(latest);
+                        const toastTitle = preview.startsWith("[IskoFinds Moderation")
+                            ? "Official Moderation Notice"
+                            : "New unread chat message";
+                        showIncomingChatToast(preview, toastTitle);
                     }
+
+                    void refreshUnreadCount({ animate: true, allowToast: false });
+                    window.setTimeout(() => void refreshUnreadCount({ allowToast: false }), 450);
                 }
             })
         );
@@ -239,26 +388,39 @@ if (navbar && navbar.dataset.authenticated === "true" && navbar.dataset.currentP
             }
             const fresh = await fetchFreshSession();
             if (fresh) {
+                session = fresh;
                 connection = await NCEngine.connect({ token: fresh.token });
             }
         }
         if (connection && connection.isOk) {
+            isConnected = true;
             await refreshUnreadCount();
-            window.setTimeout(() => void refreshUnreadCount(), 800);
+            window.setTimeout(() => void refreshUnreadCount(), 900);
+            window.setTimeout(() => void refreshUnreadCount(), 2200);
         }
     }
 
+    window.addEventListener("storage", (event) => {
+        if (event.key === STORAGE_KEY) {
+            updateNavChatBadges(event.newValue ?? 0, { persist: false });
+        }
+    });
+
+    const handleReturnToTab = () => {
+        if (isConnected && document.visibilityState !== "hidden") {
+            void refreshUnreadCount();
+        }
+    };
+    document.addEventListener("visibilitychange", handleReturnToTab);
+    window.addEventListener("focus", handleReturnToTab);
+
     const scheduleStart = () => {
-        startNavNotifier().catch(() => {
+        ensureConnected().catch(() => {
             // Keep page functional even if Nexconn is temporarily unreachable.
         });
     };
 
-    if (typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(scheduleStart, { timeout: 1500 });
-    } else {
-        window.setTimeout(scheduleStart, 900);
-    }
+    window.setTimeout(scheduleStart, 100);
 
     window.addEventListener("pagehide", () => {
         NCEngine.removeChannelHandler("pupmarket-nav-channel-unread");

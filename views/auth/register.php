@@ -184,15 +184,62 @@
                         <span>or</span>
                     </div>
 
-                    <a href="actions/microsoft_login.php" class="btn btn-microsoft w-100">
-                        <svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true">
-                            <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
-                            <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
-                            <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
-                            <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
-                        </svg>
-                        Continue with Microsoft
-                    </a>
+                    <button type="button"
+                            id="toggleEmailCodeLoginBtn"
+                            class="btn btn-outline-pup w-100 fw-semibold">
+                        <i class="bi bi-envelope-check-fill me-1"></i>
+                        Sign in with Email
+                    </button>
+
+                    <form id="emailCodeLoginForm"
+                          method="POST"
+                          action="actions/process_otp_login.php"
+                          class="mt-3 p-3 rounded-3 border bg-light d-none">
+                        <input type="hidden" name="remember_me" id="otpLoginRememberMe" value="0">
+
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold mb-1" for="otpLoginEmail">
+                                PUP Webmail
+                            </label>
+                            <div class="input-group input-group-sm">
+                                <input type="email"
+                                       class="form-control"
+                                       id="otpLoginEmail"
+                                       name="email"
+                                       placeholder="name@iskolarngbayan.pup.edu.ph"
+                                       pattern=".+@iskolarngbayan\.pup\.edu\.ph"
+                                       required>
+                                <button type="button"
+                                        id="sendLoginOtpBtn"
+                                        class="btn btn-outline-pup">
+                                    Send Code
+                                </button>
+                            </div>
+                        </div>
+
+                        <p id="loginOtpStatus" class="small mb-2 d-none" role="status" aria-live="polite"></p>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold mb-1" for="otpLoginCode">
+                                6-Digit Sign-In Code
+                            </label>
+                            <input type="text"
+                                   class="form-control form-control-sm"
+                                   id="otpLoginCode"
+                                   name="otp"
+                                   inputmode="numeric"
+                                   pattern="[0-9]{6}"
+                                   maxlength="6"
+                                   placeholder="Enter 6-digit code"
+                                   autocomplete="one-time-code"
+                                   required>
+                        </div>
+
+                        <button type="submit" class="btn btn-pup btn-sm w-100 fw-semibold">
+                            <i class="bi bi-shield-lock-fill me-1"></i>
+                            Verify &amp; Sign In
+                        </button>
+                    </form>
 
                     <p class="text-center mt-4 mb-0">
                         Already have an account?

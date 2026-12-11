@@ -169,7 +169,7 @@ function restoreRememberedSession(): void
     $connection = rememberDatabaseConnection();
     $stmt = appdb_prepare(
         $connection,
-        "SELECT rt.user_id, rt.token_hash, u.full_name, u.username
+        "SELECT rt.user_id, rt.token_hash, u.full_name, u.username, u.is_suspended
          FROM remember_tokens rt
          INNER JOIN users u ON u.user_id = rt.user_id
          WHERE rt.selector = ? AND rt.expires_at > CURRENT_TIMESTAMP
@@ -191,11 +191,13 @@ function restoreRememberedSession(): void
     $tokenHash = "";
     $fullName = "";
     $username = "";
-    appdb_stmt_bind_result($stmt, $userId, $tokenHash, $fullName, $username);
+    $isSuspended = false;
+    appdb_stmt_bind_result($stmt, $userId, $tokenHash, $fullName, $username, $isSuspended);
     $found = appdb_stmt_fetch($stmt);
     appdb_stmt_close($stmt);
 
-    if (!$found || !hash_equals($tokenHash, hash("sha256", $parts[1]))) {
+    $suspended = $isSuspended === true || $isSuspended === 1 || $isSuspended === "1" || $isSuspended === "t" || $isSuspended === "true";
+    if (!$found || $suspended || !hash_equals($tokenHash, hash("sha256", $parts[1]))) {
         if (!forgetRememberedLogin($connection)) {
             error_log("Unable to clear an invalid remember token.");
         }
@@ -212,10 +214,50 @@ function restoreRememberedSession(): void
     }
 }
 
+function isUserSuspended(AppDatabaseConnection $connection, int $userId): bool
+{
+    static $suspendedByUser = [];
+    if ($userId < 1) {
+        return false;
+    }
+    if (array_key_exists($userId, $suspendedByUser)) {
+        return $suspendedByUser[$userId];
+    }
+
+    $stmt = appdb_prepare($connection, "SELECT is_suspended FROM users WHERE user_id = ? LIMIT 1");
+    if (!$stmt) {
+        return false;
+    }
+    appdb_stmt_bind_param($stmt, "i", $userId);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        return false;
+    }
+    $val = false;
+    appdb_stmt_bind_result($stmt, $val);
+    $found = appdb_stmt_fetch($stmt);
+    appdb_stmt_close($stmt);
+
+    $suspendedByUser[$userId] = $found &&
+        ($val === true || $val === 1 || $val === "1" || $val === "t" || $val === "true");
+    return $suspendedByUser[$userId];
+}
+
 function isAuthenticated(): bool
 {
     restoreRememberedSession();
-    return isset($_SESSION["user_id"]);
+    if (!isset($_SESSION["user_id"])) {
+        return false;
+    }
+
+    $connection = rememberDatabaseConnection();
+    if (isUserSuspended($connection, (int) $_SESSION["user_id"])) {
+        forgetRememberedLogin($connection);
+        $_SESSION = [];
+        return false;
+    }
+
+    return true;
 }
 
 function isAdmin(): bool

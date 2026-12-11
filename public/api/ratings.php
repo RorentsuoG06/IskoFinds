@@ -2,6 +2,7 @@
 require_once __DIR__ . "/../../config/database.php";
 require_once __DIR__ . "/../../src/Middleware/auth.php";
 require_once __DIR__ . "/../../src/Services/MarketplaceSchema.php";
+require_once __DIR__ . "/../../src/Services/ChatSafetyService.php";
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -12,14 +13,64 @@ function ratingsJsonResponse(int $statusCode, array $data): void
     exit;
 }
 
+function findQualifyingTransactionId(AppDatabaseConnection $conn, int $sellerUserId, int $viewerId): ?int
+{
+    if ($viewerId < 1 || $sellerUserId < 1 || $viewerId === $sellerUserId) {
+        return null;
+    }
+
+    $stmt = appdb_prepare(
+        $conn,
+        "SELECT transaction_id
+         FROM marketplace_transactions
+         WHERE seller_user_id = ?
+           AND buyer_user_id = ?
+           AND status IN ('accepted', 'completed')
+         ORDER BY created_at DESC, transaction_id DESC
+         LIMIT 1"
+    );
+    if (!$stmt) {
+        return null;
+    }
+
+    appdb_stmt_bind_param($stmt, "ii", $sellerUserId, $viewerId);
+    if (!appdb_stmt_execute($stmt)) {
+        appdb_stmt_close($stmt);
+        return null;
+    }
+
+    $txId = 0;
+    appdb_stmt_bind_result($stmt, $txId);
+    $found = appdb_stmt_fetch($stmt);
+    appdb_stmt_close($stmt);
+    return $found ? (int) $txId : null;
+}
+
+function viewerHasAgreementWithSeller(AppDatabaseConnection $conn, int $sellerUserId, int $viewerId): bool
+{
+    return findQualifyingTransactionId($conn, $sellerUserId, $viewerId) !== null;
+}
+
 function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId, int $viewerId): array
 {
+    if ($viewerId > 0 && $viewerId !== $sellerUserId && isChatBlockedBetween($conn, $sellerUserId, $viewerId)) {
+        return [
+            "averageRating" => null,
+            "totalRatings" => 0,
+            "canRate" => false,
+            "viewerRating" => null,
+            "reviews" => [],
+        ];
+    }
+
     $summaryStmt = appdb_prepare(
         $conn,
         "SELECT AVG(rating) AS avg_rating, COUNT(*) AS rating_count
          FROM marketplace_seller_ratings
          WHERE seller_user_id = ?"
     );
+    $avgRating = null;
+    $ratingCount = 0;
     appdb_stmt_bind_param($summaryStmt, "i", $sellerUserId);
     appdb_stmt_execute($summaryStmt);
     appdb_stmt_bind_result($summaryStmt, $avgRating, $ratingCount);
@@ -35,6 +86,8 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
              WHERE seller_user_id = ? AND rater_user_id = ?
              LIMIT 1"
         );
+        $vRating = 0;
+        $vReview = null;
         appdb_stmt_bind_param($viewerStmt, "ii", $sellerUserId, $viewerId);
         appdb_stmt_execute($viewerStmt);
         appdb_stmt_bind_result($viewerStmt, $vRating, $vReview);
@@ -47,16 +100,21 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
         appdb_stmt_close($viewerStmt);
     }
 
+    $reviewBlockSql = $viewerId > 0 ? " AND " . sqlNotBlockedBetween("r.rater_user_id") : "";
     $reviewsStmt = appdb_prepare(
         $conn,
         "SELECT r.rating, r.review_text, r.updated_at, u.full_name, u.username
          FROM marketplace_seller_ratings r
          INNER JOIN users u ON u.user_id = r.rater_user_id
-         WHERE r.seller_user_id = ?
+         WHERE r.seller_user_id = ?{$reviewBlockSql}
          ORDER BY r.updated_at DESC, r.rating_id DESC
          LIMIT 20"
     );
-    appdb_stmt_bind_param($reviewsStmt, "i", $sellerUserId);
+    if ($viewerId > 0) {
+        appdb_stmt_bind_param($reviewsStmt, "iii", $sellerUserId, $viewerId, $viewerId);
+    } else {
+        appdb_stmt_bind_param($reviewsStmt, "i", $sellerUserId);
+    }
     appdb_stmt_execute($reviewsStmt);
     $result = appdb_stmt_get_result($reviewsStmt);
 
@@ -68,7 +126,7 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
                 "reviewText" => (string) ($row["review_text"] ?? ""),
                 "raterName" => (string) $row["full_name"],
                 "raterUsername" => (string) $row["username"],
-                "createdAt" => date("M j, Y", strtotime((string) $row["updated_at"])),
+                "createdAt" => formatUtcTimestamp((string) $row["updated_at"], "M j, Y"),
             ];
         }
         appdb_free_result($result);
@@ -78,6 +136,7 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
     return [
         "averageRating" => (int) $ratingCount > 0 ? round((float) $avgRating, 1) : null,
         "totalRatings" => (int) $ratingCount,
+        "canRate" => viewerHasAgreementWithSeller($conn, $sellerUserId, $viewerId),
         "viewerRating" => $viewerRating,
         "reviews" => $reviews,
     ];
@@ -141,6 +200,10 @@ if ((int) $sellerUserId === $viewerId) {
     appdb_close($conn);
     ratingsJsonResponse(422, ["success" => false, "message" => "You cannot rate yourself."]);
 }
+if (isChatBlockedBetween($conn, $viewerId, (int) $sellerUserId)) {
+    appdb_close($conn);
+    ratingsJsonResponse(403, ["success" => false, "message" => "You cannot rate this seller because one of you has blocked the other."]);
+}
 
 $userCheck = appdb_prepare($conn, "SELECT 1 FROM users WHERE user_id = ? LIMIT 1");
 appdb_stmt_bind_param($userCheck, "i", $sellerUserId);
@@ -162,6 +225,7 @@ if (!$listingStmt) {
     appdb_close($conn);
     ratingsJsonResponse(500, ["success" => false, "message" => "Unable to verify the listing."]);
 }
+$listingSellerId = 0;
 appdb_stmt_bind_param($listingStmt, "i", $listingId);
 appdb_stmt_execute($listingStmt);
 appdb_stmt_bind_result($listingStmt, $listingSellerId);
@@ -177,23 +241,31 @@ if ((int) $listingSellerId !== (int) $sellerUserId) {
     ratingsJsonResponse(422, ["success" => false, "message" => "The listing does not belong to this seller."]);
 }
 
-$listingIdParam = (int) $listingId;
+$qualifyingTxId = findQualifyingTransactionId($conn, (int) $sellerUserId, $viewerId);
+if ($qualifyingTxId === null) {
+    appdb_close($conn);
+    ratingsJsonResponse(403, [
+        "success" => false,
+        "message" => "You can only rate this seller after reaching an accepted agreement or completing a transaction with them."
+    ]);
+}
+
 $reviewParam = $reviewText !== "" ? $reviewText : null;
 
 $upsertSql = $conn->driver() === "pgsql"
     ? "INSERT INTO marketplace_seller_ratings
-         (seller_user_id, rater_user_id, listing_id, rating, review_text)
+         (seller_user_id, rater_user_id, transaction_id, rating, review_text)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (seller_user_id, rater_user_id) DO UPDATE SET
-           listing_id = EXCLUDED.listing_id,
+           transaction_id = EXCLUDED.transaction_id,
            rating = EXCLUDED.rating,
            review_text = EXCLUDED.review_text,
            updated_at = CURRENT_TIMESTAMP"
     : "INSERT INTO marketplace_seller_ratings
-         (seller_user_id, rater_user_id, listing_id, rating, review_text)
+         (seller_user_id, rater_user_id, transaction_id, rating, review_text)
        VALUES (?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
-           listing_id = VALUES(listing_id),
+           transaction_id = VALUES(transaction_id),
            rating = VALUES(rating),
            review_text = VALUES(review_text)";
 $upsertStmt = appdb_prepare(
@@ -204,7 +276,7 @@ if (!$upsertStmt) {
     appdb_close($conn);
     ratingsJsonResponse(500, ["success" => false, "message" => "Unable to save your rating."]);
 }
-appdb_stmt_bind_param($upsertStmt, "iiiis", $sellerUserId, $viewerId, $listingIdParam, $rating, $reviewParam);
+appdb_stmt_bind_param($upsertStmt, "iiiis", $sellerUserId, $viewerId, $qualifyingTxId, $rating, $reviewParam);
 if (!appdb_stmt_execute($upsertStmt)) {
     appdb_stmt_close($upsertStmt);
     appdb_close($conn);

@@ -19,7 +19,10 @@
                        class="chat-unread-summary mb-0"
                        role="status"
                        aria-live="polite">Loading unread conversations…</p>
-                    <span id="chatActivePeerBadge" class="chat-active-peer-badge d-none"></span>
+                    <a id="chatActivePeerBadge"
+                       href="#"
+                       class="chat-active-peer-badge d-none text-decoration-none"
+                       title="View seller profile"></a>
                 </div>
                 <div class="chat-safety-actions">
                     <button type="button"
@@ -43,8 +46,8 @@
                 <div class="chat-listing-context-header">
                     <div class="chat-listing-seller-label">
                         <i class="bi bi-person-badge-fill text-pup"></i>
-                        <span id="chatListingSellerName" class="fw-semibold"></span>
-                        <span class="text-muted small">· You're inquiring about this item</span>
+                        <a id="chatListingSellerName" href="#" class="fw-semibold text-decoration-none text-reset"></a>
+                        <span id="chatListingContextSubtitle" class="text-muted small">· You're inquiring about this item</span>
                     </div>
                     <div class="d-flex align-items-center gap-2">
                         <button type="button"
@@ -66,7 +69,7 @@
                     <div class="chat-listing-meta">
                         <div id="chatListingTitle" class="chat-listing-title"></div>
                         <div class="chat-listing-tags">
-                            <span class="chat-listing-tag chat-listing-tag-inquired">
+                            <span id="chatListingContextBadge" class="chat-listing-tag chat-listing-tag-inquired">
                                 <i class="bi bi-chat-dots-fill"></i> Inquired
                             </span>
                             <span id="chatListingTxType" class="chat-listing-tag"></span>
@@ -80,8 +83,13 @@
                                 class="btn btn-sm btn-pup">
                             <i class="bi bi-send-fill me-1"></i>Send Item to Chat
                         </button>
+                        <button type="button"
+                                id="chatRequestTxBtn"
+                                class="btn btn-sm btn-warning fw-semibold">
+                            <i class="bi bi-bag-check-fill me-1"></i>Request Transaction
+                        </button>
                         <a id="chatViewListingLink"
-                           href="products.php"
+                           href="listings.php"
                            class="btn btn-sm btn-outline-pup">View Listing</a>
                     </div>
                 </div>
@@ -97,7 +105,9 @@
             <div id="nexconnChatApp"
                  class="nexconn-chat-app"
                  data-csrf-token="<?= htmlspecialchars($csrfToken) ?>"
-                 data-product-id="<?= $productId === null ? "" : (int) $productId ?>"></div>
+                 data-product-id="<?= $productId === null ? "" : (int) $productId ?>"
+                 data-transaction-id="<?= ($transactionId ?? null) === null ? "" : (int) $transactionId ?>"
+                 data-peer-user-id="<?= ($peerUserId ?? null) === null ? "" : (int) $peerUserId ?>"></div>
         </div>
     </div>
 </main>
@@ -110,7 +120,7 @@
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h2 class="modal-title fs-5" id="blockedUsersModalLabel">Blocked Chat Users</h2>
+                <h2 class="modal-title fs-5" id="blockedUsersModalLabel">Blocked Users</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
@@ -126,4 +136,4 @@
     </div>
 </div>
 
-<script type="module" src="assets/js/nexconn-chat.bundle.js?v=8"></script>
+<script type="module" src="assets/js/nexconn-chat.bundle.js?v=19"></script>

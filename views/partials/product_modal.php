@@ -8,8 +8,11 @@
                     <div>
                         <span class="product-modal__eyebrow">ISKOFINDS LISTING</span>
                         <div class="d-flex align-items-center gap-2 flex-wrap mt-1">
-                            <h5 class="modal-title mb-0" id="productName">Product</h5>
+                            <h5 class="modal-title mb-0" id="productName">Listing</h5>
                             <span class="badge tx-badge" id="productTransactionBadge">For Sale</span>
+                            <span class="badge listing-modal-in-process-badge d-none" id="productInProcessBadge">
+                                <i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>Pending
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -23,7 +26,15 @@
                             <img id="productImage"
                                  src=""
                                  class="img-fluid product-modal-image mb-0"
-                                 alt="Product image">
+                                 alt="Listing image"
+                                 title="Click to zoom">
+                            <button type="button"
+                                    id="productImageZoomBtn"
+                                    class="product-zoom-trigger"
+                                    aria-label="Zoom listing image">
+                                <i class="bi bi-zoom-in"></i>
+                                <span>Zoom</span>
+                            </button>
                         </div>
                         <div id="productImageThumbnails" class="product-gallery-thumbs d-none mt-3"></div>
                     </div>
@@ -48,15 +59,26 @@
                         </div>
 
                         <div class="seller-info-box mt-3">
-                            <div class="seller-info-box__icon" aria-hidden="true">
+                            <div class="seller-info-box__icon" id="productSellerIcon" aria-hidden="true">
                                 <i class="bi bi-person"></i>
                             </div>
-                            <div class="flex-grow-1">
+                            <div class="flex-grow-1 min-w-0">
                                 <span class="product-modal__eyebrow">LISTED BY</span>
-                                <strong class="d-block mt-1" id="productSeller"></strong>
+                                <a id="productSellerLink" href="listings.php" class="seller-profile-link d-block mt-1">
+                                    <strong id="productSeller"></strong>
+                                </a>
                             </div>
-                            <div id="productSellerRating" class="seller-rating-pill small"></div>
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <div id="productSellerRating" class="seller-rating-pill small"></div>
+                                <a id="viewSellerProfileBtn"
+                                   href="listings.php"
+                                   class="btn btn-sm btn-outline-pup d-none">
+                                    <i class="bi bi-person-lines-fill me-1" aria-hidden="true"></i>View Profile
+                                </a>
+                            </div>
                         </div>
+
+                        <div id="productInProcessNotice" class="product-modal__in-process-note d-none mt-3" role="status"></div>
 
                         <div class="product-modal__trust-note mt-3">
                             <i class="bi bi-shield-check" aria-hidden="true"></i>
@@ -75,22 +97,29 @@
                     </div>
 
                     <?php if (isset($_SESSION["user_id"])): ?>
+                        <p id="sellerRatingGateNote" class="small text-muted mb-2 d-none">
+                            <i class="bi bi-lock me-1" aria-hidden="true"></i>
+                            You can rate this seller once you have an accepted agreement or completed transaction with them.
+                        </p>
                         <form id="sellerRatingForm"
                               class="seller-rating-form p-3 rounded-3 border mb-3 d-none"
                               data-csrf-token="<?= htmlspecialchars(csrfToken()) ?>">
                             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                                 <span class="small fw-semibold">Rate this seller:</span>
-                                <div class="star-picker" id="sellerStarPicker" role="radiogroup" aria-label="Seller rating">
-                                    <?php for ($s = 1; $s <= 5; $s++): ?>
-                                        <button type="button"
-                                                class="star-picker__btn"
-                                                role="radio"
-                                                aria-checked="false"
-                                                data-star="<?= $s ?>"
-                                                aria-label="Rate <?= $s ?> star<?= $s > 1 ? 's' : '' ?>">
-                                            <i class="bi bi-star"></i>
-                                        </button>
-                                    <?php endfor; ?>
+                                <div class="star-picker-wrap">
+                                    <span id="sellerStarLabel" class="star-picker__label" aria-live="polite">Select stars</span>
+                                    <div class="star-picker" id="sellerStarPicker" role="radiogroup" aria-label="Seller rating">
+                                        <?php for ($s = 1; $s <= 5; $s++): ?>
+                                            <button type="button"
+                                                    class="star-picker__btn"
+                                                    role="radio"
+                                                    aria-checked="false"
+                                                    data-star="<?= $s ?>"
+                                                    aria-label="Rate <?= $s ?> star<?= $s > 1 ? 's' : '' ?>">
+                                                <i class="bi bi-star"></i>
+                                            </button>
+                                        <?php endfor; ?>
+                                    </div>
                                 </div>
                             </div>
                             <div class="input-group input-group-sm">
@@ -143,8 +172,25 @@
                                           rows="2"
                                           placeholder="Ask a question or share a helpful detail..."
                                           required></textarea>
+                                <div id="listingCommentImagePreviewWrap" class="comment-image-preview d-none mt-2">
+                                    <img id="listingCommentImagePreview" src="" alt="Attached photo preview">
+                                    <button type="button"
+                                            id="listingCommentImageClear"
+                                            class="btn btn-sm btn-outline-danger py-0 px-2"
+                                            aria-label="Remove attached photo">&times;</button>
+                                </div>
                                 <div class="listing-comment-composer__footer">
-                                    <span class="small text-muted">Keep it kind and relevant to this listing.</span>
+                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                        <label class="btn btn-sm btn-outline-secondary mb-0" for="listingCommentImage">
+                                            <i class="bi bi-image me-1"></i>Add Photo
+                                        </label>
+                                        <input type="file"
+                                               id="listingCommentImage"
+                                               name="image"
+                                               accept="image/jpeg,image/png,image/webp"
+                                               class="d-none">
+                                        <span class="small text-muted">Keep it kind and relevant to this listing.</span>
+                                    </div>
                                     <button type="submit" class="btn btn-pup">
                                         <i class="bi bi-send"></i> Post
                                     </button>
@@ -194,4 +240,41 @@
             </div>
         </div>
     </div>
+</div>
+
+<!-- ================= IMAGE ZOOM LIGHTBOX ================= -->
+<div id="imageZoomLightbox"
+     class="image-zoom-lightbox d-none"
+     role="dialog"
+     aria-modal="true"
+     aria-label="Zoomed listing image">
+    <div class="image-zoom-lightbox__toolbar">
+        <span id="imageZoomCounter" class="image-zoom-lightbox__counter">1 / 1</span>
+        <div class="image-zoom-lightbox__controls">
+            <button type="button" id="imageZoomOutBtn" class="image-zoom-btn" aria-label="Zoom out" title="Zoom out">
+                <i class="bi bi-zoom-out"></i>
+            </button>
+            <button type="button" id="imageZoomResetBtn" class="image-zoom-btn image-zoom-btn--text" aria-label="Reset zoom" title="Reset zoom">
+                100%
+            </button>
+            <button type="button" id="imageZoomInBtn" class="image-zoom-btn" aria-label="Zoom in" title="Zoom in">
+                <i class="bi bi-zoom-in"></i>
+            </button>
+            <button type="button" id="imageZoomCloseBtn" class="image-zoom-btn" aria-label="Close zoom view" title="Close">
+                <i class="bi bi-x-lg"></i>
+            </button>
+        </div>
+    </div>
+
+    <button type="button" id="imageZoomPrevBtn" class="image-zoom-nav image-zoom-nav--prev d-none" aria-label="Previous image">
+        <i class="bi bi-chevron-left"></i>
+    </button>
+
+    <div id="imageZoomStage" class="image-zoom-lightbox__stage">
+        <img id="imageZoomTarget" src="" alt="Zoomed listing photo" class="image-zoom-lightbox__img" draggable="false">
+    </div>
+
+    <button type="button" id="imageZoomNextBtn" class="image-zoom-nav image-zoom-nav--next d-none" aria-label="Next image">
+        <i class="bi bi-chevron-right"></i>
+    </button>
 </div>
