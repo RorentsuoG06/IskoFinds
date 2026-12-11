@@ -179,71 +179,15 @@ Edit `.env` with your credentials. **Never commit `.env` to version control.**
 3. If upgrading an older local MySQL database, run the matching MySQL migration scripts in [`database/migrations/`](database/migrations/).
 4. Keep `DB_CONNECTION=mysql` in `.env`.
 
-### 5. Set Up Uploads Storage
 
-- **Local fallback**: Make sure Apache has write access to `public/uploads/products/` and `public/uploads/avatars/`.
-- **Supabase Storage** (recommended if mirroring production): Create a **public** bucket named `pupmarket-uploads` in Supabase Storage and set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` in `.env`.
-
-### 6. (Optional) Rebuild the Chat JavaScript Bundles
-
-Pre-built bundles already exist at `public/assets/js/nexconn-chat.bundle.js` and `public/assets/js/nav-chat-notifier.bundle.js`. You only need Node.js if you edit `src/js/nexconn-chat.js` or `src/js/nav-chat-notifier.js`:
-
-```bash
-npm install
-npm run build:chat
-npm run build:notifier
-```
-
-### 7. Run the Application
+### Run the Application
 
 1. Start **Apache** (and **MySQL** if using Option B) in the XAMPP Control Panel.
 2. Open your browser and visit:
    ```text
-   http://localhost/PUPMarket/
+   http://localhost/IskoFinds/
    ```
-   *(Replace `PUPMarket` with your folder name if different. Always access via `http://localhost/...`, never by double-clicking PHP files.)*
 
 ---
 
-## Creating an Admin / Moderator Account
 
-1. Register a regular student account through `/register`.
-2. Promote that account in your database SQL editor:
-
-   **Supabase / PostgreSQL:**
-   ```sql
-   UPDATE users SET is_admin = TRUE WHERE username = 'your_admin_username';
-   ```
-
-   **MySQL:**
-   ```sql
-   UPDATE users SET is_admin = 1 WHERE username = 'your_admin_username';
-   ```
-
-3. Sign in to the Admin Control Panel at `/admin-login` (or visit `/admin` and `/moderation` while signed in).
-
----
-
-## Deploying to Vercel
-
-1. **Database**: Run [`database/supabase_setup.sql`](database/supabase_setup.sql) in the Supabase SQL Editor (includes the `php_sessions` table required for serverless PHP sessions).
-2. **Storage**: In Supabase Storage, create a **public** bucket named `pupmarket-uploads`.
-3. **Environment Variables**: In **Vercel Project Settings → Environment Variables**, configure:
-   - `DB_CONNECTION=pgsql`
-   - `SUPABASE_DB_HOST`, `SUPABASE_DB_PORT`, `SUPABASE_DB_NAME`, `SUPABASE_DB_USER`, `SUPABASE_DB_PASSWORD`, `SUPABASE_DB_SSLMODE=require`
-   - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=pupmarket-uploads`
-   - `NEXCONN_APP_KEY`, `NEXCONN_APP_SECRET`, `NEXCONN_REGION`
-   - `RESEND_API_KEY`, `RESEND_FROM_EMAIL`
-   - *(Optional)* `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT`, `MICROSOFT_REDIRECT_URI`, `CONTACT_NOTIFY_EMAIL`
-4. **Deploy**: Import the GitHub repository into Vercel and deploy.
-   - `vercel.json` routes requests to `api/index.php` using `vercel-php@0.7.3` and blocks direct access to private directories.
-   - `DatabaseSessionHandler` automatically activates on Vercel to persist PHP sessions in `php_sessions`.
-   - `StorageService` automatically uploads compressed WebP images to Supabase Storage.
-
----
-
-## Security Notes
-
-- Never commit `.env` or place server secrets (`NEXCONN_APP_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `MICROSOFT_CLIENT_SECRET`, database passwords) in frontend JavaScript.
-- Both `.htaccess` (Apache) and `vercel.json` (Vercel) deny public HTTP access to `.env`, `config/`, `src/`, `views/`, and `database/`.
-- All database queries use PDO prepared statements, and state-changing actions are protected with CSRF tokens.
