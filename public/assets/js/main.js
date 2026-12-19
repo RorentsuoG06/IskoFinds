@@ -613,6 +613,37 @@
         productDescription.textContent = product.description;
         productSeller.textContent = product.seller;
 
+        const viewCountChip = document.getElementById("productViewCountChip");
+        const viewCountLabel = document.getElementById("productViewCount");
+        const formatViewCount = (count) => `${count} ${count === 1 ? "view" : "views"}`;
+        if (viewCountChip && viewCountLabel) {
+            if (product.isServerListing && product.listingId) {
+                const currentViews = Number(product.viewCount || 0);
+                viewCountLabel.textContent = formatViewCount(currentViews);
+                viewCountChip.classList.remove("d-none");
+
+                const viewData = new FormData();
+                viewData.append("action", "record_view");
+                viewData.append("listing_id", String(product.listingId));
+                fetch("api/products.php", {
+                    method: "POST",
+                    body: viewData
+                })
+                    .then((res) => (res.ok ? res.json() : null))
+                    .then((result) => {
+                        if (result && result.success && typeof result.viewCount === "number") {
+                            product.viewCount = result.viewCount;
+                            if (activeProduct && activeProduct.listingId === product.listingId) {
+                                viewCountLabel.textContent = formatViewCount(result.viewCount);
+                            }
+                        }
+                    })
+                    .catch(() => {});
+            } else {
+                viewCountChip.classList.add("d-none");
+            }
+        }
+
         const sellerIcon = document.getElementById("productSellerIcon");
         if (sellerIcon) {
             if (product.sellerAvatar) {

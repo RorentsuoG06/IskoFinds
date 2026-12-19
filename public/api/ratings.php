@@ -63,12 +63,14 @@ function buildSellerRatingPayload(AppDatabaseConnection $conn, int $sellerUserId
         ];
     }
 
-    $summaryStmt = appdb_prepare(
-        $conn,
-        "SELECT AVG(rating) AS avg_rating, COUNT(*) AS rating_count
-         FROM marketplace_seller_ratings
-         WHERE seller_user_id = ?"
-    );
+    $summarySql = $conn->driver() === "pgsql"
+        ? "SELECT avg_rating, rating_count
+           FROM vw_seller_rating_summary
+           WHERE seller_user_id = ?"
+        : "SELECT AVG(rating) AS avg_rating, COUNT(*) AS rating_count
+           FROM marketplace_seller_ratings
+           WHERE seller_user_id = ?";
+    $summaryStmt = appdb_prepare($conn, $summarySql);
     $avgRating = null;
     $ratingCount = 0;
     appdb_stmt_bind_param($summaryStmt, "i", $sellerUserId);
@@ -252,35 +254,36 @@ if ($qualifyingTxId === null) {
 
 $reviewParam = $reviewText !== "" ? $reviewText : null;
 
-$upsertSql = $conn->driver() === "pgsql"
-    ? "INSERT INTO marketplace_seller_ratings
-         (seller_user_id, rater_user_id, transaction_id, rating, review_text)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (seller_user_id, rater_user_id) DO UPDATE SET
-           transaction_id = EXCLUDED.transaction_id,
-           rating = EXCLUDED.rating,
-           review_text = EXCLUDED.review_text,
-           updated_at = CURRENT_TIMESTAMP"
-    : "INSERT INTO marketplace_seller_ratings
-         (seller_user_id, rater_user_id, transaction_id, rating, review_text)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-           transaction_id = VALUES(transaction_id),
-           rating = VALUES(rating),
-           review_text = VALUES(review_text)";
-$upsertStmt = appdb_prepare(
-    $conn,
-    $upsertSql
-);
+if ($conn->driver() === "pgsql") {
+    $upsertStmt = appdb_prepare(
+        $conn,
+        "CALL sp_submit_seller_rating(?, ?, ?, ?, ?)"
+    );
+} else {
+    $upsertStmt = appdb_prepare(
+        $conn,
+        "INSERT INTO marketplace_seller_ratings
+             (seller_user_id, rater_user_id, transaction_id, rating, review_text)
+           VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+               transaction_id = VALUES(transaction_id),
+               rating = VALUES(rating),
+               review_text = VALUES(review_text)"
+    );
+}
 if (!$upsertStmt) {
     appdb_close($conn);
     ratingsJsonResponse(500, ["success" => false, "message" => "Unable to save your rating."]);
 }
 appdb_stmt_bind_param($upsertStmt, "iiiis", $sellerUserId, $viewerId, $qualifyingTxId, $rating, $reviewParam);
 if (!appdb_stmt_execute($upsertStmt)) {
+    $dbError = appdb_stmt_error($upsertStmt);
     appdb_stmt_close($upsertStmt);
     appdb_close($conn);
-    ratingsJsonResponse(500, ["success" => false, "message" => "Unable to save your rating."]);
+    $message = str_contains(strtolower($dbError), "cannot rate yourself")
+        ? "You cannot rate yourself."
+        : "Unable to save your rating.";
+    ratingsJsonResponse(500, ["success" => false, "message" => $message]);
 }
 appdb_stmt_close($upsertStmt);
 

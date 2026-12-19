@@ -50,6 +50,9 @@
                                 <span class="product-detail-chip">
                                     <i class="bi bi-stars"></i> <span id="productCondition"></span>
                                 </span>
+                                <span class="product-detail-chip" id="productViewCountChip">
+                                    <i class="bi bi-eye"></i> <span id="productViewCount">0 views</span>
+                                </span>
                             </div>
                         </div>
 
