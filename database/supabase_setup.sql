@@ -575,11 +575,12 @@ EXCEPTION
 END;
 $$;
 
+DROP PROCEDURE IF EXISTS sp_submit_seller_rating(INTEGER, INTEGER, BIGINT, SMALLINT, VARCHAR);
 CREATE OR REPLACE PROCEDURE sp_submit_seller_rating(
     p_seller_user_id INTEGER,
     p_rater_user_id INTEGER,
     p_transaction_id BIGINT,
-    p_rating SMALLINT,
+    p_rating INTEGER,
     p_review_text VARCHAR DEFAULT NULL
 )
 LANGUAGE plpgsql
@@ -604,7 +605,7 @@ BEGIN
         p_seller_user_id,
         p_rater_user_id,
         p_transaction_id,
-        p_rating,
+        p_rating::SMALLINT,
         NULLIF(BTRIM(COALESCE(p_review_text, '')), '')
     )
     ON CONFLICT (seller_user_id, rater_user_id) DO UPDATE SET
