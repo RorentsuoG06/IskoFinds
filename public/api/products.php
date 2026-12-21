@@ -246,13 +246,15 @@ function fetchSellerRatingsMap(AppDatabaseConnection $conn, array $sellerIds): a
     $sellerIds = array_values(array_unique(array_map("intval", $sellerIds)));
     $placeholders = implode(",", array_fill(0, count($sellerIds), "?"));
     $types = str_repeat("i", count($sellerIds));
-    $stmt = appdb_prepare(
-        $conn,
-        "SELECT seller_user_id, AVG(rating) AS avg_rating, COUNT(*) AS rating_count
-         FROM marketplace_seller_ratings
-         WHERE seller_user_id IN ($placeholders)
-         GROUP BY seller_user_id"
-    );
+    $ratingSql = $conn->driver() === "pgsql"
+        ? "SELECT seller_user_id, avg_rating, rating_count
+           FROM vw_seller_rating_summary
+           WHERE seller_user_id IN ($placeholders)"
+        : "SELECT seller_user_id, AVG(rating) AS avg_rating, COUNT(*) AS rating_count
+           FROM marketplace_seller_ratings
+           WHERE seller_user_id IN ($placeholders)
+           GROUP BY seller_user_id";
+    $stmt = appdb_prepare($conn, $ratingSql);
     if (!$stmt) {
         return [];
     }
@@ -385,12 +387,17 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $transactionTypes = ["Selling", "Trading", "Renting", "Borrowing"];
     $conditions = ["New", "Like New", "Good", "Fair"];
     $approvalStatuses = ["all", "pending", "approved", "rejected"];
+    $useCatalogView = $conn->driver() === "pgsql";
+    $condCol = $useCatalogView ? "l.item_condition" : "cond.name";
+    $catCol = $useCatalogView ? "l.category" : "c.name";
+    $txCol = $useCatalogView ? "l.transaction_type" : "tt.name";
+    $sellerCol = $useCatalogView ? "l.seller" : "u.full_name";
     $sortOptions = [
         "default" => "l.created_at DESC, l.listing_id DESC",
         "low" => "l.price ASC, l.listing_id DESC",
         "high" => "l.price DESC, l.listing_id DESC",
-        "condition_best" => "CASE cond.name WHEN 'New' THEN 1 WHEN 'Like New' THEN 2 WHEN 'Good' THEN 3 WHEN 'Fair' THEN 4 ELSE 5 END ASC, l.created_at DESC, l.listing_id DESC",
-        "condition_fair" => "CASE cond.name WHEN 'Fair' THEN 1 WHEN 'Good' THEN 2 WHEN 'Like New' THEN 3 WHEN 'New' THEN 4 ELSE 5 END ASC, l.created_at DESC, l.listing_id DESC",
+        "condition_best" => "CASE {$condCol} WHEN 'New' THEN 1 WHEN 'Like New' THEN 2 WHEN 'Good' THEN 3 WHEN 'Fair' THEN 4 ELSE 5 END ASC, l.created_at DESC, l.listing_id DESC",
+        "condition_fair" => "CASE {$condCol} WHEN 'Fair' THEN 1 WHEN 'Good' THEN 2 WHEN 'Like New' THEN 3 WHEN 'New' THEN 4 ELSE 5 END ASC, l.created_at DESC, l.listing_id DESC",
         "name" => "l.name ASC, l.listing_id DESC"
     ];
 
@@ -447,29 +454,31 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $filterTypes .= "i";
     }
     if ($category !== "" && $category !== "all") {
-        $filters[] = "c.name = ?";
+        $filters[] = "{$catCol} = ?";
         $filterParams[] = $category;
         $filterTypes .= "s";
     }
     if ($transactionType !== "" && $transactionType !== "all") {
-        $filters[] = "tt.name = ?";
+        $filters[] = "{$txCol} = ?";
         $filterParams[] = $transactionType;
         $filterTypes .= "s";
     }
     if ($condition !== "" && $condition !== "all") {
-        $filters[] = "cond.name = ?";
+        $filters[] = "{$condCol} = ?";
         $filterParams[] = $condition;
         $filterTypes .= "s";
     }
     if ($search !== "") {
-        $filters[] = "(LOWER(l.name) LIKE LOWER(?) OR LOWER(l.description) LIKE LOWER(?) OR LOWER(u.full_name) LIKE LOWER(?))";
+        $filters[] = "(LOWER(l.name) LIKE LOWER(?) OR LOWER(l.description) LIKE LOWER(?) OR LOWER({$sellerCol}) LIKE LOWER(?))";
         $like = "%" . $search . "%";
         array_push($filterParams, $like, $like, $like);
         $filterTypes .= "sss";
     }
 
     $whereSql = $filters === [] ? "" : " WHERE " . implode(" AND ", $filters);
-    $fromSql = " FROM marketplace_listings l
+    $fromSql = $useCatalogView
+        ? " FROM vw_marketplace_listings_catalog l"
+        : " FROM marketplace_listings l
                  INNER JOIN users u ON u.user_id = l.seller_user_id
                  INNER JOIN listing_categories c ON c.category_id = l.category_id
                  INNER JOIN listing_conditions cond ON cond.condition_id = l.condition_id
@@ -501,14 +510,20 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $offset = ($page - 1) * $perPage;
     $queryParams = array_merge($filterParams, [$perPage, $offset]);
     $queryTypes = $filterTypes . "ii";
-    $query = "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
-                     tt.name AS transaction_type, c.name AS category,
-                     cond.name AS item_condition, l.description,
-                     l.approval_status, l.approval_note, l.reviewed_at,
-                     u.full_name AS seller,
-                     u.username AS seller_username,
-                     u.avatar_path AS seller_avatar,
-                     u.nexconn_user_id AS seller_nexconn_id"
+    $selectSql = $useCatalogView
+        ? "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
+                  l.transaction_type, l.category, l.item_condition, l.description,
+                  l.approval_status, l.approval_note, l.reviewed_at, l.view_count,
+                  l.seller, l.seller_username, l.seller_avatar, l.seller_nexconn_id"
+        : "SELECT l.listing_id, l.seller_user_id, l.name, l.price,
+                  tt.name AS transaction_type, c.name AS category,
+                  cond.name AS item_condition, l.description,
+                  l.approval_status, l.approval_note, l.reviewed_at, 0 AS view_count,
+                  u.full_name AS seller,
+                  u.username AS seller_username,
+                  u.avatar_path AS seller_avatar,
+                  u.nexconn_user_id AS seller_nexconn_id";
+    $query = $selectSql
         . $fromSql . $whereSql .
         " ORDER BY " . $sortOptions[$sort] . " LIMIT ? OFFSET ?";
     $listStmt = appdb_prepare($conn, $query);
@@ -597,6 +612,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         $listing["reviewedAt"] = !empty($listing["reviewed_at"])
             ? formatUtcTimestamp((string) $listing["reviewed_at"], "M j, Y · g:i A")
             : null;
+        $listing["viewCount"] = (int) ($listing["view_count"] ?? 0);
         unset(
             $listing["listing_id"],
             $listing["seller_user_id"],
@@ -609,7 +625,8 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
             $listing["selleruserid"],
             $listing["approval_status"],
             $listing["approval_note"],
-            $listing["reviewed_at"]
+            $listing["reviewed_at"],
+            $listing["view_count"]
         );
         $listing["isServerListing"] = true;
         $listings[] = $listing;
@@ -637,6 +654,49 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     appdb_close($conn);
     productsJsonResponse(405, ["success" => false, "message" => "Method not allowed."]);
+}
+
+if (($_POST["action"] ?? "") === "record_view") {
+    $listingId = filter_var($_POST["listing_id"] ?? null, FILTER_VALIDATE_INT);
+    if ($listingId === false || $listingId < 1) {
+        appdb_close($conn);
+        productsJsonResponse(422, ["success" => false, "message" => "Invalid listing."]);
+    }
+
+    $viewerUserId = isAuthenticated() ? (int) $_SESSION["user_id"] : null;
+    if ($conn->driver() === "pgsql") {
+        $callStmt = appdb_prepare($conn, "CALL sp_record_listing_view(?, ?)");
+        if (!$callStmt) {
+            appdb_close($conn);
+            productsJsonResponse(500, ["success" => false, "message" => "Unable to record listing view."]);
+        }
+        appdb_stmt_bind_param($callStmt, "ii", $listingId, $viewerUserId);
+        if (!appdb_stmt_execute($callStmt)) {
+            $dbError = appdb_stmt_error($callStmt);
+            appdb_stmt_close($callStmt);
+            appdb_close($conn);
+            $statusCode = str_contains(strtolower($dbError), "not found") ? 404 : 500;
+            productsJsonResponse($statusCode, ["success" => false, "message" => "Unable to record listing view."]);
+        }
+        appdb_stmt_close($callStmt);
+
+        $countStmt = appdb_prepare($conn, "SELECT view_count FROM marketplace_listings WHERE listing_id = ? LIMIT 1");
+        $viewCount = 0;
+        if ($countStmt) {
+            appdb_stmt_bind_param($countStmt, "i", $listingId);
+            if (appdb_stmt_execute($countStmt)) {
+                appdb_stmt_bind_result($countStmt, $viewCount);
+                appdb_stmt_fetch($countStmt);
+            }
+            appdb_stmt_close($countStmt);
+        }
+
+        appdb_close($conn);
+        productsJsonResponse(200, ["success" => true, "viewCount" => (int) $viewCount]);
+    }
+
+    appdb_close($conn);
+    productsJsonResponse(200, ["success" => true, "viewCount" => 0]);
 }
 
 if (!isAuthenticated()) {

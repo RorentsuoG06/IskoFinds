@@ -77,27 +77,50 @@ class AdminModel extends Model
 
     public function getDashboardStats(): array
     {
-        $usersTotal = (int) $this->scalar("SELECT COUNT(*) FROM users");
-        $adminsTotal = (int) $this->scalar("SELECT COUNT(*) FROM users WHERE " . $this->adminCondition(true));
+        if ($this->isPgsql()) {
+            $overview = $this->db()->query("SELECT * FROM vw_admin_dashboard_overview LIMIT 1")->fetch();
+            $usersTotal = (int) ($overview["users_total"] ?? 0);
+            $adminsTotal = (int) ($overview["admins_total"] ?? 0);
 
-        $listingsTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings");
-        $listingsApproved = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'approved'");
-        $listingsPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'pending'");
-        $listingsRejected = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'rejected'");
-        $listingsValue = (float) $this->scalar("SELECT COALESCE(SUM(price), 0) FROM marketplace_listings WHERE approval_status = 'approved'");
+            $listingsTotal = (int) ($overview["listings_total"] ?? 0);
+            $listingsApproved = (int) ($overview["listings_approved"] ?? 0);
+            $listingsPending = (int) ($overview["listings_pending"] ?? 0);
+            $listingsRejected = (int) ($overview["listings_rejected"] ?? 0);
+            $listingsValue = (float) ($overview["listings_value"] ?? 0);
 
-        $txTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions");
-        $txPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'pending'");
-        $txAccepted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'accepted'");
-        $txDeclined = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'declined'");
-        $txCompleted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'completed'");
-        $txCancelled = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'cancelled'");
-        $txVolume = (float) $this->scalar(
-            "SELECT COALESCE(SUM(price_snapshot), 0) FROM marketplace_transactions WHERE status = 'completed'"
-        );
+            $txTotal = (int) ($overview["tx_total"] ?? 0);
+            $txPending = (int) ($overview["tx_pending"] ?? 0);
+            $txAccepted = (int) ($overview["tx_accepted"] ?? 0);
+            $txDeclined = (int) ($overview["tx_declined"] ?? 0);
+            $txCompleted = (int) ($overview["tx_completed"] ?? 0);
+            $txCancelled = (int) ($overview["tx_cancelled"] ?? 0);
+            $txVolume = (float) ($overview["tx_volume"] ?? 0);
 
-        $pendingReports = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_reports WHERE status = 'pending'");
-        $pendingChatFlags = (int) $this->scalar("SELECT COUNT(*) FROM chat_flagged_messages WHERE status = 'pending'");
+            $pendingReports = (int) ($overview["pending_reports"] ?? 0);
+            $pendingChatFlags = (int) ($overview["pending_chat_flags"] ?? 0);
+        } else {
+            $usersTotal = (int) $this->scalar("SELECT COUNT(*) FROM users");
+            $adminsTotal = (int) $this->scalar("SELECT COUNT(*) FROM users WHERE " . $this->adminCondition(true));
+
+            $listingsTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings");
+            $listingsApproved = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'approved'");
+            $listingsPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'pending'");
+            $listingsRejected = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_listings WHERE approval_status = 'rejected'");
+            $listingsValue = (float) $this->scalar("SELECT COALESCE(SUM(price), 0) FROM marketplace_listings WHERE approval_status = 'approved'");
+
+            $txTotal = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions");
+            $txPending = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'pending'");
+            $txAccepted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'accepted'");
+            $txDeclined = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'declined'");
+            $txCompleted = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'completed'");
+            $txCancelled = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_transactions WHERE status = 'cancelled'");
+            $txVolume = (float) $this->scalar(
+                "SELECT COALESCE(SUM(price_snapshot), 0) FROM marketplace_transactions WHERE status = 'completed'"
+            );
+
+            $pendingReports = (int) $this->scalar("SELECT COUNT(*) FROM marketplace_reports WHERE status = 'pending'");
+            $pendingChatFlags = (int) $this->scalar("SELECT COUNT(*) FROM chat_flagged_messages WHERE status = 'pending'");
+        }
         $inquiriesTotal = (int) $this->scalar("SELECT COUNT(*) FROM inquiries");
 
         $forumTotal = (int) $this->scalar("SELECT COUNT(*) FROM forum_posts");
@@ -496,19 +519,30 @@ class AdminModel extends Model
             $cleanNote = mb_substr($cleanNote, 0, 500, "UTF-8");
         }
 
-        $stmt = $pdo->prepare(
-            "UPDATE marketplace_listings
-             SET approval_status = :approval_status,
-                 approval_note = :approval_note,
-                 reviewed_by_user_id = :reviewed_by_user_id,
-                 reviewed_at = CURRENT_TIMESTAMP
-             WHERE listing_id = :listing_id"
-        );
-        $stmt->bindValue(":approval_status", $decision, PDO::PARAM_STR);
-        $stmt->bindValue(":approval_note", $cleanNote !== "" ? $cleanNote : null, $cleanNote !== "" ? PDO::PARAM_STR : PDO::PARAM_NULL);
-        $stmt->bindValue(":reviewed_by_user_id", $adminUserId, PDO::PARAM_INT);
-        $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
-        $stmt->execute();
+        if ($this->isPgsql()) {
+            $stmt = $pdo->prepare(
+                "CALL sp_review_marketplace_listing(:listing_id, :reviewed_by_user_id, :approval_status, :approval_note)"
+            );
+            $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+            $stmt->bindValue(":reviewed_by_user_id", $adminUserId, PDO::PARAM_INT);
+            $stmt->bindValue(":approval_status", $decision, PDO::PARAM_STR);
+            $stmt->bindValue(":approval_note", $cleanNote !== "" ? $cleanNote : null, $cleanNote !== "" ? PDO::PARAM_STR : PDO::PARAM_NULL);
+            $stmt->execute();
+        } else {
+            $stmt = $pdo->prepare(
+                "UPDATE marketplace_listings
+                 SET approval_status = :approval_status,
+                     approval_note = :approval_note,
+                     reviewed_by_user_id = :reviewed_by_user_id,
+                     reviewed_at = CURRENT_TIMESTAMP
+                 WHERE listing_id = :listing_id"
+            );
+            $stmt->bindValue(":approval_status", $decision, PDO::PARAM_STR);
+            $stmt->bindValue(":approval_note", $cleanNote !== "" ? $cleanNote : null, $cleanNote !== "" ? PDO::PARAM_STR : PDO::PARAM_NULL);
+            $stmt->bindValue(":reviewed_by_user_id", $adminUserId, PDO::PARAM_INT);
+            $stmt->bindValue(":listing_id", $listingId, PDO::PARAM_INT);
+            $stmt->execute();
+        }
 
         $listing["approval_status"] = $decision;
         $listing["approval_note"] = $cleanNote;
